@@ -139,10 +139,12 @@ jobs:
           SHA: ${{ github.sha }}
         run: gh release create "$VERSION" --target "$SHA" --title "$VERSION" --generate-notes --prerelease
 
-  # Tells each dependent that a version exists, so its own workflow can open a bump pull request.
+  # Tells the dependent that a version exists, so its own workflow can open a bump pull request.
   # Skipped when nothing was released. The token comes from the timetug-bot GitHub App, installed on
-  # timetug and timetug-shared; the bump environment holds its credentials (the app's key) and is
-  # limited to main. Every dependent is tried even when one dispatch fails; the step then fails.
+  # timetug-shared; the bump environment holds its credentials (the app's key) and is
+  # limited to main. timetug is no longer notified: the Mac app does not pin this library any more
+  # (phase 6 of the Rust program, it comes inside timetug-shared), and its bump workflow already ends
+  # a calendar-connectors dispatch with a notice. A failed dispatch still fails the step.
   notify:
     needs: publish
     if: needs.publish.outputs.version != ''
@@ -159,16 +161,16 @@ jobs:
           app-id: ${{ vars.BUMP_APP_ID }}
           private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: timetug,timetug-shared
+          repositories: timetug-shared
           # Only what repository_dispatch needs: the app is installed with more, the token is not.
           permission-contents: write
-      - name: Tell the dependents
+      - name: Tell the dependent
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ needs.publish.outputs.version }}
         run: |
           failed=""
-          for dependent in timetug timetug-shared; do
+          for dependent in timetug-shared; do
             if ! gh api "repos/binary-companion/$dependent/dispatches" \
               -f event_type=library-released \
               -f "client_payload[library]=calendar-connectors" \
