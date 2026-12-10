@@ -1,3 +1,5 @@
+This branch is the retired Swift implementation (1.x). The library is Rust on `main` from 2.0.0.
+
 # calendar-connectors
 
 A portable Swift library that reads and writes calendars through Google, Microsoft Graph, CalDAV (including iCloud) and iCalendar links, with one event model and no third-party dependencies. It builds and passes its tests on macOS, Linux, Windows x64 and Windows ARM64 (all four run in CI).
@@ -16,7 +18,7 @@ The host supplies what is platform specific by implementing the library's seams:
 
 ## Releases
 
-Every merge to `1.x` (the Swift line; `main` holds the Rust line from 2.0.0) publishes a version tag (`X.Y.Z`) and a GitHub release. The `semver:major`, `semver:minor` or `semver:patch` labels of the pull requests merged since the latest tag choose the bump (the highest wins); patch is the default. Published tags are immutable. After each release the `notify` job dispatches `library-released` to [TimeTug](https://github.com/binary-companion/timetug) and to `timetug-shared`, whose `Bump dependencies` workflows open a "Bump calendar-connectors to X.Y.Z" pull request (opened by `timetug-bot`, never merged by it). The loop is proven only after the first bump pull request has run.
+Merging to `1.x` (the retired Swift line; `main` holds the Rust library from 2.0.0) releases nothing. An emergency 1.x release is made on purpose: dispatch `Release` on the `1.x` ref through `workflow_dispatch` and type exactly `release 1.x` in the required `confirm` input. Any other value fails before a tag is created. The `semver:major`, `semver:minor` or `semver:patch` labels of the pull requests merged since the latest tag choose the bump (the highest wins); patch is the default. An optional `version` input (`X.Y.Z`) recovers a release; a version lower than the latest tag is refused. Published tags are immutable. No dependent is notified: the `timetug`/`timetug-shared` pin bumps are made by hand.
 
 ## License
 
