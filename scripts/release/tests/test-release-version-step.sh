@@ -70,7 +70,7 @@ def check(condition, message):
         sys.exit(f'FAIL: {workflow}: preflight: {message}')
 check('preflight' in jobs, "job preflight must exist")
 job = jobs['preflight']
-# Dispatches (dry runs, recovery, and the v2 prerelease) are never gated by the preflight.
+# Manual dispatches (recovery and the v2 prerelease) are never gated by the preflight.
 check(job.get('if') == "github.event_name == 'push'", "job preflight must run on pushes only")
 check('environment' not in job, "job preflight must not use an environment")
 check(job.get('permissions') == {'contents': 'read'}, "job preflight must have only contents: read")
