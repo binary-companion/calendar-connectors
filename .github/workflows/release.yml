@@ -1,8 +1,14 @@
-# Releases the library. Every push to main publishes the next X.Y.Z tag and a GitHub release.
+# Releases the library. Every push to main that isn't docs-only publishes the next X.Y.Z tag and a GitHub release.
 # The bump comes from the semver:* labels of the merged pull requests since the latest tag (patch
 # by default; the highest wins, so a replaced pending run cannot lose a major). Nothing is released
 # while the repository has no X.Y.Z tag (the first version is dispatched by hand), nor when the
 # pushed commit already carries one (a re-run).
+#
+# A read-only preflight (scripts/ci/classify-push.py) compares the pushed range's exact endpoint trees.
+# A push whose changes are limited to ordinary Markdown documentation skips release (and the notify job
+# that follows it), so a docs-only merge cuts no version. Anything else — code, mixed changes, legal
+# files, workflows, build and test inputs, mode changes, symlinks, empty or unusable endpoints —
+# takes the normal release path. Both sides of a rename are checked. Manual dispatches never use the preflight.
 #
 # The v2 line (Rust) has a prerelease path: dispatch this workflow on the v2 ref with the `prerelease` input
 # (`gh workflow run Release --repo binary-companion/calendar-connectors --ref v2 -f prerelease=alpha.1`). It tags the
@@ -25,16 +31,53 @@ on:
         required: false
         type: string
 
+# queue: max keeps up to 100 pending runs of the group (GitHub's documented limit), oldest first. With the
+# default (single) queue a newly queued push replaces the pending run, so a docs push could drop a queued
+# code release (and its semver:* labels) before it started. queue: max cannot be combined with
+# cancel-in-progress: true, so cancel-in-progress stays false. A full queue still cancels the newcomer.
+# actionlint 1.7.12 does not know the key yet: 'unexpected key "queue" for "concurrency" section'; it is
+# an upstream gap, not a repository error, and is reported rather than suppressed.
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 
 jobs:
+  preflight:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      classification: ${{ steps.classify.outputs.classification }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the push
+        id: classify
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          classification="$(python3 scripts/ci/classify-push.py -- "$BEFORE" "$AFTER")"
+          printf 'classification=%s\n' "$classification" >> "$GITHUB_OUTPUT"
+
   publish:
-    # A dispatch that carries a prerelease is never a normal release, whatever its ref.
-    if: github.ref == 'refs/heads/main' && inputs.prerelease == ''
+    needs: preflight
+    # Dispatches deliberately skip preflight; !cancelled() overrides the default success(). Only a
+    # successful, affirmative push classification can take the push branch. A dispatch on main is the
+    # recovery path and stays ungated; one that carries a prerelease belongs to the prerelease job.
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+         needs.preflight.result == 'success' && needs.preflight.outputs.classification == 'not-docs-only') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prerelease == '')
+      ) }}
     runs-on: ubuntu-latest
     environment: publish
     permissions:
