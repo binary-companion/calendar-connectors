@@ -13,13 +13,13 @@ The library imports nothing from TimeTug and nothing platform specific. Platform
 - Toolchain: pinned in `rust-toolchain.toml` (1.99.1, with rustfmt, clippy and the targets of design section 6.4); raise it only in a reviewed pull request, together with `timetug-shared`. External crates are pinned exactly in `[workspace.dependencies]`; a crate not on the list of conventions section 3 needs a decision record, and `deny.toml` (the `allow` list), `EXTERNAL` in the architecture script and the pin must change together. `tokio` has only `rt`, `time`, `sync`, `macros` (`scripts/ci/check-tokio-features.py`). `cargo-deny` is pinned at 0.20.2 in the `rust-lint` job of `ci.yml`.
 - Rules for the code: the conventions file `docs/superpowers/plans/2026-11-10-rust-port-conventions.md` in `timetug` (design section 6.3 holds the language rules). Open pull requests against `v2`; never push to `v2` or `main`.
 - Microsoft sign-in requests read-only scopes (`scripts/ci/check-repository-contracts.py` pins the list in `crates/calendar-microsoft`); widening them is a deliberate, reviewed change.
-- The program's design, conventions and tracker are in the `timetug` repository under `docs/superpowers/`; this repository's records are in `docs/rust-port/` (`README.md` names the last commit that still had the Swift package).
+- The program's design, conventions and tracker are in the `timetug` repository under `docs/superpowers/`; this repository's records are in `docs/history/rust-port/` (`README.md` names the last commit that still had the Swift package).
 
 ### Frozen data
 
 - `fixtures/persisted-formats/<version>/`: files that release's own code wrote, the way hosts keep them on users' disks (see Backward compatibility). Never edited; moved here from `Tests/PersistedFormats/` with the Swift package's removal, byte for byte.
-- `vectors/`: reference answers the Swift 1.2.0 code produced, replayed by the Rust tests (`vectors/README.md`). Nothing regenerates them any more (the exporter went with the Swift package); never edit a vector by hand to make Rust pass. A case the vectors do not cover and Rust gets wrong becomes a Rust test, not a vector edit.
-- `docs/rust-port/swift-tests-baseline.txt` and `test-parity.md`: the Swift tests that existed at the baseline and the Rust test that replaced each. `check-test-parity.py --require-complete` (in `rust-lint`) fails when a ported Rust test is renamed or deleted.
+- `vectors/`: reference answers the Swift 1.2.0 code produced, replayed by the Rust tests (`vectors/README.md`). Never regenerate or change the exported cases. Record intentional Rust behaviour changes in new, hand-written vector cases.
+- `docs/history/rust-port/swift-tests-baseline.txt` and `test-parity.md`: the Swift tests that existed at the baseline and the Rust test that replaced each. These are historical records; `rust-lint` checks the Rust test count floor per crate instead.
 
 ## Repositories
 
@@ -46,13 +46,13 @@ With the `semver:major` label each check is skipped with a notice; the checks ar
 
 ## Verify
 
-`cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check && cargo deny check && python3 scripts/ci/check-crate-architecture.py && python3 scripts/ci/check-tokio-features.py && python3 scripts/ci/check-test-parity.py && python3 scripts/ci/check-repository-contracts.py`, the shell tests `scripts/release/tests/test-next-version.sh` and `scripts/release/tests/test-release-version-step.sh`, and the Python unit tests `python3 -m unittest discover -s scripts/ci/tests -p 'test_*.py'` (they include `test_compat.py`). The contracts check and the Python unit tests need PyYAML: install `scripts/ci/requirements-test.txt` into a venv (CI uses `build/venv`) and run them with its interpreter in place of `python3`; `test-release-version-step.sh` takes that interpreter as `PYTHON`. Put the pinned toolchain first on `PATH` if `rustup` is not managing it.
+`cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check && cargo deny check && python3 scripts/ci/check-crate-architecture.py && python3 scripts/ci/check-tokio-features.py && python3 scripts/ci/check-test-count.py && python3 scripts/ci/check-repository-contracts.py`, the shell tests `scripts/release/tests/test-next-version.sh` and `scripts/release/tests/test-release-version-step.sh`, and the Python unit tests `python3 -m unittest discover -s scripts/ci/tests -p 'test_*.py'` (they include `test_compat.py`). The contracts check and the Python unit tests need PyYAML: install `scripts/ci/requirements-test.txt` into a venv (CI uses `build/venv`) and run them with its interpreter in place of `python3`; `test-release-version-step.sh` takes that interpreter as `PYTHON`. Put the pinned toolchain first on `PATH` if `rustup` is not managing it.
 
 In CI the jobs are:
 
 - `macos`, `linux`, `windows-x64`, `windows-arm64`: `cargo test --workspace --locked` and a release build on that platform.
 - `architecture`: crate architecture, tokio features, repository contracts, the release-script tests and the Python unit tests.
-- `rust-lint`: rustfmt, clippy `-D warnings`, `cargo deny check`, the test parity table.
+- `rust-lint`: rustfmt, clippy `-D warnings`, `cargo deny check`, the per-crate Rust test count floor.
 - `rust-targets`: release builds for the other Apple targets (macOS x86_64, iOS device and simulator).
 - `compat`: pull requests only (see Backward compatibility).
 

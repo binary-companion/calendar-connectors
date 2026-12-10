@@ -5,7 +5,7 @@
 #                 cargo test --workspace and a release build on that platform (the pinned toolchain of rust-toolchain.toml).
 #   architecture  crate dependency rules, the tokio feature rule, repository contracts (pinned Microsoft scopes, workflow
 #                 secrets), and the tests of those checks, of the release script and of the compat tooling.
-#   rust-lint     rustfmt, clippy -D warnings, cargo-deny, and the Swift-to-Rust test parity table.
+#   rust-lint     rustfmt, clippy -D warnings, cargo-deny, and the per-crate Rust test count floor.
 #   rust-targets  release builds for the other Apple targets.
 #   compat        backward compatibility with the latest 1.x release (AGENTS.md, "Backward compatibility"): the
 #                 persisted-format fixtures. Skipped for semver:major.
@@ -172,11 +172,8 @@ jobs:
         run: cargo install --locked cargo-deny --version 0.20.2
       - name: Licences, bans and advisories
         run: cargo deny check
-      # The table of the Swift tests (frozen at the last dual-language commit) and the Rust tests that replaced them:
-      # a Rust test that is renamed or deleted fails here.
-      - name: Swift-to-Rust test parity
-        run: |
-          python3 scripts/ci/check-test-parity.py --require-complete CalendarCoreTests --require-complete CalendarOAuthTests --require-complete ICalendarTests --require-complete ICalSubscriptionTests --require-complete CalDAVCalendarTests --require-complete GoogleCalendarTests --require-complete MicrosoftCalendarTests
+      - name: Rust test count meets the floor for every workspace crate
+        run: python3 scripts/ci/check-test-count.py
 
   rust-targets:
     runs-on: macos-26

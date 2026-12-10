@@ -1,8 +1,13 @@
 # Golden vectors
 
-Reference answers of the Swift library at baseline tag `1.2.0`, replayed by the Rust tests of the port. The Swift exporter that wrote them was removed from `v2` with the Swift package; it is at the last dual-language commit named in `docs/rust-port/README.md` (the `Sources/VectorExporter/` paths below refer to it). Format and rules:
-conventions section 9 (`docs/superpowers/plans/2026-11-10-rust-port-conventions.md` in the `timetug` repository).
-A vector is never edited by hand and never regenerated to make Rust pass.
+The Rust tests replay these vectors as a permanent regression suite. The frozen
+reference cases were exported from the Swift library at baseline tag `1.2.0`.
+The last dual-language commit, `ea8a9e2fdb29749a3a041ef381eaa1c9aed7f027`,
+preserves the exporter and is recorded in the
+[archived Rust port notes](../docs/history/rust-port/README.md). The
+`Sources/VectorExporter/` paths below refer to that commit. See section 9 of
+`docs/superpowers/plans/2026-11-10-rust-port-conventions.md` in `timetug` for the
+original format.
 
 | File | Cases | Swift entry points |
 |---|---|---|
@@ -24,9 +29,13 @@ A vector is never edited by hand and never regenerated to make Rust pass.
 The `input` and `expected` shapes of each file are written as a comment at the top of its exporter, `Sources/VectorExporter/<Area>.swift`.
 The cases are synthetic: example hosts and addresses, no real calendar content.
 
-## Frozen
+## Maintaining the suite
 
-Nothing regenerates the vectors on `v2`: `scripts/dev/export-vectors.sh` and the `vectors-current` job went with the Swift package, and a vector is never edited by hand. They are what the shipped Swift app answered, so a Rust answer that differs is a Rust bug (or, rarely, a documented difference that gets its own Rust test and an entry in `docs/rust-port/`), never a reason to change a file here. To regenerate for a reason that the owner has approved, check out the last dual-language commit, run `scripts/dev/export-vectors.sh` there, and bring the result over in a reviewed pull request.
+Keep the exported cases and their expected answers unchanged. Investigate any
+mismatch before deciding it is intentional. Record an intentional behaviour
+change in the Rust implementation and add new, hand-written vector cases with
+the intended answers, exercised by the Rust replay tests. Never regenerate the
+Swift exports or rewrite their expectations to make Rust pass.
 
 The zone-dependent cases stop at 2026-11-01 (`zoneHorizon` in `VectorFile.swift`): the zone database's rules for later dates are a forecast and differ between operating system releases (the first run of the job found that the runner's macOS 26 and the macOS 27 that wrote the files disagree on America/Havana's 2027 transitions). Africa/Casablanca stops earlier still (`horizon(of:)`, 2026-06-01): the runner's database lacks the change of Morocco's rules on 2026-09-20 that the newer one has. The recurrence cases reach years ahead by design but draw only on zones whose rules are stable.
 

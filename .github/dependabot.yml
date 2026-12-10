@@ -4,3 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Cargo.toml pins every external crate exactly and cargo-deny gates licences and advisories; dependabot
+  # proposes the bumps, taken together with deny.toml and the architecture script. There is no Swift
+  # manifest in this repository, so there is no `swift` ecosystem entry.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
