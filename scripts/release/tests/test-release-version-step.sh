@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the "Compute the version" step of .github/workflows/release.yml and pins the shape of the
-# workflow's notify job (the dispatch to the dependents).
+# Tests the "Compute the version" step of .github/workflows/release.yml, the docs-only push gate
+# (preflight job, publish condition, concurrency queue) and the shape of the notify job.
 #
 # The step's run: script is extracted from the workflow and executed in throwaway git repositories
 # with a stub `gh` on PATH, so the real script is what is tested, not a copy of it.
@@ -20,12 +20,31 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 "$PYTHON" - "$WORKFLOW" "$T/step.sh" "$T/step-env" <<'PY'
 import re, sys, yaml
 workflow, script, envfile = sys.argv[1:]
-job = yaml.safe_load(open(workflow))['jobs']['publish']
+document = yaml.safe_load(open(workflow))
+jobs = document['jobs']
+job = jobs['publish']
 def check(condition, message):
     if not condition:
         sys.exit(f'FAIL: {workflow}: {message}')
-check(job.get('if') == "github.ref == 'refs/heads/main' && inputs.prerelease == ''",
-      "job publish must run only for refs/heads/main and never for a dispatch that carries a prerelease")
+triggers = document.get(True, document.get('on')) or {}
+check(triggers.get('push') == {'branches': ['main']}, "the push trigger must stay exactly the branch main")
+check(job.get('needs') in ('preflight', ['preflight']), "job publish must need exactly the preflight job")
+# !cancelled() overrides the implicit success(): a manual dispatch skips preflight. Only a successful,
+# affirmative push classification may take the push branch; a dispatch on main without a prerelease is
+# never gated (that is the recovery path), and a dispatch on any other ref still does not release.
+condition = ' '.join(job.get('if', '').split())
+check(condition == "${{ !cancelled() && ( "
+                       "(github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                       "needs.preflight.result == 'success' && needs.preflight.outputs.classification == 'not-docs-only') || "
+                       "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prerelease == '') "
+                       ") }}",
+      f"job publish must release a non-docs push and any main dispatch without a prerelease, and nothing else (got {condition!r})")
+# The v2 prerelease path is a separate job with no needs: a skipped publish must not gate it.
+check('prerelease' in jobs and 'needs' not in jobs['prerelease'],
+      "job prerelease must not need publish or preflight (the manual prerelease path stays ungated)")
+check(document.get('concurrency') == {'group': 'release', 'cancel-in-progress': False, 'queue': 'max'},
+      "the release concurrency group must keep cancel-in-progress: false and add queue: max, so a docs push "
+      "no longer replaces a pending code release (and its semver labels)")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
 check(len(checkout) == 1, "job publish must have exactly one checkout step")
@@ -39,6 +58,103 @@ open(envfile, 'w').write('\n'.join(sorted(steps[0].get('env', {}))) + '\n')
 PY
 [ "$(cat "$T/step-env")" = "$(printf 'GH_TOKEN\nOVERRIDE\nREPO\nSHA')" ] ||
   fail "the step's env changed ($(tr '\n' ' ' < "$T/step-env")); update this harness"
+
+# --- the preflight job: pinned shape, then its classify step executed in a throwaway repository ---
+"$PYTHON" - "$WORKFLOW" "$T/classify.sh" <<'PY'
+import re, sys, yaml
+workflow, script = sys.argv[1:]
+document = yaml.safe_load(open(workflow))
+jobs = document['jobs']
+def check(condition, message):
+    if not condition:
+        sys.exit(f'FAIL: {workflow}: preflight: {message}')
+check('preflight' in jobs, "job preflight must exist")
+job = jobs['preflight']
+# Manual dispatches (recovery and the v2 prerelease) are never gated by the preflight.
+check(job.get('if') == "github.event_name == 'push'", "job preflight must run on pushes only")
+check('environment' not in job, "job preflight must not use an environment")
+check(job.get('permissions') == {'contents': 'read'}, "job preflight must have only contents: read")
+check(job.get('outputs') == {'classification': '${{ steps.classify.outputs.classification }}'},
+      "job preflight must output only the classification of its classify step")
+checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
+check(len(checkout) == 1, "job preflight must have exactly one checkout step")
+check(re.search(r'@[0-9a-f]{40}$', checkout[0]['uses'].split()[0]), "checkout must be pinned to a commit SHA")
+check(checkout[0].get('with') == {'fetch-depth': 0, 'persist-credentials': False},
+      "checkout must fetch the full history (fetch-depth: 0) and not persist credentials")
+classify = [s for s in job['steps'] if s.get('id') == 'classify']
+check(len(classify) == 1, "job preflight must have exactly one step with id: classify")
+check(classify[0].get('env') == {'BEFORE': '${{ github.event.before }}',
+                                 'AFTER': '${{ github.event.after }}'},
+      "the classify step env must be exactly the push event's before and after")
+check('${{' not in classify[0]['run'], "the classify script must not contain ${{ }} (the SHAs only reach it through env)")
+check('python3 scripts/ci/classify-push.py -- "$BEFORE" "$AFTER"' in classify[0]['run'],
+      "the classify script must run the repository's classify-push.py on both endpoints")
+open(script, 'w').write(classify[0]['run'])
+PY
+
+# run_classify <before> <after>: sets CLASSIFY_STATUS and CLASSIFICATION, in a scratch repo holding
+# the real classifier and the caller's history. The step runs under `bash -e`, as the runner does.
+classify_repo() { # classify_repo <name>: fresh repository in $C with a base commit
+  C="$T/classify-$1"; CLASSIFY_BIN="$T/classify-bin"; export CLASSIFY_BIN
+  mkdir -p "$C/scripts/ci" "$CLASSIFY_BIN"
+  cp "$ROOT/scripts/ci/classify-push.py" "$C/scripts/ci/"
+  cp "$T/classify.sh" "$C/classify.sh"
+  git -C "$C" init -q -b main
+  for kv in user.name=t user.email=t@example.com commit.gpgsign=false; do
+    git -C "$C" config "${kv%%=*}" "${kv#*=}"
+  done
+  C_BASE="$(classify_commit README.md)"
+}
+classify_commit() { # classify_commit <file>: appends and commits, prints the new SHA
+  mkdir -p "$C/$(dirname "$1")"
+  printf 'changed\n' >> "$C/$1"; git -C "$C" add -A; git -C "$C" commit -q -m "$1"; git -C "$C" rev-parse HEAD
+}
+run_classify() {
+  CLASSIFY_STATUS=0; CLASSIFICATION=""; OUT="$T/classify-output"; : > "$OUT"
+  (cd "$C" && GITHUB_OUTPUT="$OUT" BEFORE="$1" AFTER="$2" "$STEP_SHELL" -e classify.sh) \
+    >"$T/classify-stdout" 2>"$T/classify-stderr" || CLASSIFY_STATUS=$?
+  CLASSIFICATION="$(grep '^classification=' "$OUT" | cut -d= -f2- || true)"
+}
+classify_check() { # classify_check <case> <before> <after> <expected>
+  local name="$1" before="$2" after="$3" expected="$4"
+  run_classify "$before" "$after"
+  [ "$CLASSIFY_STATUS" = 0 ] || { cat "$T/classify-stderr" >&2; fail "$name: exit $CLASSIFY_STATUS"; }
+  [ "$CLASSIFICATION" = "$expected" ] || fail "$name: classification '$CLASSIFICATION', wanted '$expected'"
+}
+
+# F1. Only documentation changes: docs-only. README.md and ordinary docs/**/*.md count.
+classify_repo docs
+# Prev is the last commit; each comparison is between two consecutive commits, so an earlier
+# non-docs commit cannot mask the classification of a later one.
+prev="$C_BASE"
+step_commit() { # step_commit <file>: commits, compares prev..new, then makes the new commit prev
+  local sha; sha="$(classify_commit "$1")"
+  classify_check "$1" "$prev" "$sha" "${2-not-docs-only}"
+  prev="$sha"
+}
+step_commit docs/host-http-contract.md docs-only
+step_commit README.md docs-only
+step_commit docs/rust-port/README.md docs-only
+step_commit docs/superpowers/plans/2026-10-06-calendar-connectors-phase6-ical-link.md docs-only
+# F2. Code in the push, even with docs: not docs-only. The whole push is compared, not the last commit.
+code="$(classify_commit crates/calendar-core/src/lib.rs)"
+classify_check "code only" "$C_BASE" "$code" not-docs-only
+classify_check "docs and code" "$prev" "$code" not-docs-only
+prev="$code"
+# F3. Build and test inputs under docs/ are not documentation here: api.md is include_str! by the
+# example tests and the parity table is read by check-test-parity.py.
+step_commit docs/api.md
+step_commit docs/rust-port/test-parity.md
+step_commit docs/rust-port/swift-tests-baseline.txt
+# F4. Legal, workflow and template files release as usual.
+step_commit LICENSE
+step_commit .github/workflows/release.yml
+step_commit .github/pull_request_template.md
+# F5. Empty and unusable endpoints take the normal release path.
+classify_check "empty diff" "$C_BASE" "$C_BASE" not-docs-only
+classify_check "zero before" "$(printf '0%.0s' {1..40})" "$prev" not-docs-only
+classify_check "unknown endpoint" "$(printf 'f%.0s' {1..40})" "$prev" not-docs-only
+classify_check "option injection" "--help" "$prev" not-docs-only
 
 # --- the notify job: pinned shape, then its dispatch step executed against a stub gh ---
 "$PYTHON" - "$WORKFLOW" "$T/notify.sh" <<'PY'
