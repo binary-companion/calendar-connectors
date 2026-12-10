@@ -81,16 +81,16 @@ class ClassifyPushTests(unittest.TestCase):
         self.assert_classification('not-docs-only', self.before)
 
     def test_excludes_packaged_legal_files_workflows_and_build_inputs(self):
-        # docs/api.md is include_str! by the crate example tests; test-parity.md and the
-        # swift-tests-baseline are read by scripts/ci/check-test-parity.py. None of them,
-        # nor licence/notice files, workflows, PR templates or nested crate READMEs, is docs.
+        # docs/api.md is include_str! by the crate example tests, and the Swift test baseline
+        # is not Markdown. Neither of them, nor licence/notice files, workflows, PR templates
+        # or nested crate READMEs, is docs.
         before = self.before
         for path in ('THIRD-PARTY-NOTICES.md', 'LICENSE', 'docs/nested/LICENSE.md',
                      'docs/licensing.md',
                      '.github/workflows/release.yml', '.github/pull_request_template.md',
                      '.github/ISSUE_TEMPLATE/bug.md',
-                     'docs/api.md', 'docs/rust-port/test-parity.md',
-                     'docs/rust-port/swift-tests-baseline.txt', 'docs/build.sh',
+                     'docs/api.md',
+                     'docs/history/rust-port/swift-tests-baseline.txt', 'docs/build.sh',
                      'crates/calendar-core/README.md'):
             with self.subTest(path=path):
                 self.write(path)
@@ -98,12 +98,13 @@ class ClassifyPushTests(unittest.TestCase):
                 self.assert_classification('not-docs-only', after, before=before)
                 before = after
 
-    def test_allows_the_ordinary_rust_port_documents(self):
+    def test_allows_the_rust_port_history_documents(self):
         self.write('docs/host-http-contract.md')
         self.write('docs/behaviour-contract-1x.md')
-        self.write('docs/rust-port/README.md')
-        self.write('docs/rust-port/file-map.md')
-        self.write('docs/rust-port/parity-ledger.md')
+        self.write('docs/history/rust-port/README.md')
+        self.write('docs/history/rust-port/file-map.md')
+        self.write('docs/history/rust-port/parity-ledger.md')
+        self.write('docs/history/rust-port/test-parity.md')
         self.assert_classification('docs-only', self.commit())
 
     def test_checks_both_rename_paths_in_either_direction(self):

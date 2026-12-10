@@ -135,7 +135,8 @@ step_commit() { # step_commit <file>: commits, compares prev..new, then makes th
 }
 step_commit docs/host-http-contract.md docs-only
 step_commit README.md docs-only
-step_commit docs/rust-port/README.md docs-only
+step_commit docs/history/rust-port/README.md docs-only
+step_commit docs/history/rust-port/test-parity.md docs-only
 step_commit docs/superpowers/plans/2026-10-06-calendar-connectors-phase6-ical-link.md docs-only
 # F2. Code in the push, even with docs: not docs-only. The whole push is compared, not the last commit.
 code="$(classify_commit crates/calendar-core/src/lib.rs)"
@@ -143,10 +144,9 @@ classify_check "code only" "$C_BASE" "$code" not-docs-only
 classify_check "docs and code" "$prev" "$code" not-docs-only
 prev="$code"
 # F3. Build and test inputs under docs/ are not documentation here: api.md is include_str! by the
-# example tests and the parity table is read by check-test-parity.py.
+# example tests, and a non-Markdown file such as the Swift test baseline never is.
 step_commit docs/api.md
-step_commit docs/rust-port/test-parity.md
-step_commit docs/rust-port/swift-tests-baseline.txt
+step_commit docs/history/rust-port/swift-tests-baseline.txt
 # F4. Legal, workflow and template files release as usual.
 step_commit LICENSE
 step_commit .github/workflows/release.yml

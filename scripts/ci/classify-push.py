@@ -9,13 +9,13 @@ import os
 import re
 import subprocess
 
-# These Markdown files are build and test inputs of this repository, not
+# This Markdown file is a build and test input of this repository, not
 # documentation nobody consumes: docs/api.md is include_str! by the example
-# tests of calendar-core, calendar-google, calendar-ical and friends, and
-# docs/rust-port/test-parity.md is read by scripts/ci/check-test-parity.py.
-# Non-Markdown inputs under docs/ (the Swift test baseline and the vectors) are
+# tests of calendar-core, calendar-google, calendar-ical and friends. The Rust
+# port records under docs/history/rust-port/ are historical and read by nothing.
+# Non-Markdown files under docs/ (the Swift test baseline and the vectors) are
 # never allowed either.
-DOC_INPUTS = {b'docs/api.md', b'docs/rust-port/test-parity.md'}
+DOC_INPUTS = {b'docs/api.md'}
 LEGAL_NAME = re.compile(rb'licen[cs]e|licen[cs]ing|notice|copying|copyright', re.IGNORECASE)
 PUSH_SHA = re.compile(r'[0-9a-fA-F]{40}')
 # Only additions, modifications and deletions of non-executable regular files.
