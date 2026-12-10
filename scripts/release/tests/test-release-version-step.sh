@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests the "Compute the version" step of .github/workflows/release.yml, the docs-only push gate
-# (preflight job, publish condition, concurrency queue) and the shape of the notify job.
+# (preflight job, publish condition, concurrency queue) and pins the shape of the workflow's notify
+# job (the dispatch to the dependent, timetug-shared).
 #
 # The step's run: script is extracted from the workflow and executed in throwaway git repositories
 # with a stub `gh` on PATH, so the real script is what is tested, not a copy of it.
@@ -183,16 +184,18 @@ check(token.get('uses') == 'actions/create-github-app-token@64ab729a6294000f5aa4
 check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
                             'private-key': '${{ secrets.BUMP_APP_PRIVATE_KEY }}',
                             'owner': '${{ github.repository_owner }}',
-                            'repositories': 'timetug,timetug-shared',
+                            'repositories': 'timetug-shared',
                             'permission-contents': 'write'},
-      "the token step must be scoped to repositories: timetug,timetug-shared with only permission-contents: write (repository_dispatch) and read app-id/private-key from the bump environment")
+      "the token step must be scoped to repositories: timetug-shared with only permission-contents: write (repository_dispatch) and read app-id/private-key from the bump environment")
 check(dispatch.get('env') == {'GH_TOKEN': '${{ steps.app.outputs.token }}',
                               'VERSION': '${{ needs.publish.outputs.version }}'},
       "the dispatch step env must be exactly GH_TOKEN (app token) and VERSION (publish output)")
 run = dispatch.get('run', '')
 check('${{' not in run, "the dispatch script must not contain ${{ }} (the version only reaches it through env)")
-check(re.search(r'for dependent in timetug timetug-shared;', run) is not None,
-      "the dispatch must loop over exactly: timetug timetug-shared")
+check(re.search(r'for dependent in timetug-shared;\s*do', run) is not None,
+      "the dispatch must loop over exactly: timetug-shared")
+check(re.search(r'\btimetug\b(?!-shared)', run) is None,
+      "the dispatch must not notify timetug any more: the Mac app no longer pins this library (phase 6 of the Rust program); only timetug-shared is told")
 check('gh api "repos/binary-companion/$dependent/dispatches"' in run, "the dispatch must call repos/binary-companion/$dependent/dispatches")
 fields = re.findall(r'-f\s+"?([^\s"]+)"?', run)
 check(sorted(fields) == sorted(['event_type=library-released',
@@ -255,25 +258,26 @@ dispatch_call() { # dispatch_call <dependent>
   printf 'api repos/binary-companion/%s/dispatches -f event_type=library-released -f client_payload[library]=calendar-connectors -f client_payload[version]=1.2.3' "$1"
 }
 
-# N1. Both dependents succeed: exactly one dispatch each, in order, with the same payload.
+# N1. The dependent succeeds: exactly one dispatch to timetug-shared with the right payload.
 run_notify ""
 [ "$NOTIFY_STATUS" = 0 ] || fail "the notify dispatch step failed against the stub gh"
-[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
+[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug-shared)" ] ||
   fail "the notify dispatch made the wrong calls: $(cat "$NOTIFY_CALLS")"
 
-# N2. A failing dispatch to one dependent must not stop the other, and must still fail the job.
-for failing in timetug timetug-shared; do
-  run_notify "$failing"
-  [ "$NOTIFY_STATUS" != 0 ] || fail "notify: a failed dispatch to $failing did not fail the step"
-  [ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
-    fail "notify: with $failing failing, both dependents must still be tried: $(cat "$NOTIFY_CALLS")"
-done
+# N2. A failing dispatch must still fail the job.
+run_notify timetug-shared
+[ "$NOTIFY_STATUS" != 0 ] || fail "notify: a failed dispatch to timetug-shared did not fail the step"
+[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug-shared)" ] ||
+  fail "notify: with timetug-shared failing, it must still be tried: $(cat "$NOTIFY_CALLS")"
 
-# N3. Both fail: both are tried and the step fails.
-run_notify "timetug timetug-shared"
-[ "$NOTIFY_STATUS" != 0 ] || fail "notify: failed dispatches to both dependents did not fail the step"
-[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
-  fail "notify: with both failing, both dependents must still be tried: $(cat "$NOTIFY_CALLS")"
+# N3. A dispatch to a removed dependent must not be made any more: with the stub armed to fail for
+# timetug (exact path match), the step must still succeed and make only the timetug-shared dispatch.
+: > "$NOTIFY_CALLS"; NOTIFY_STATUS=0
+NOTIFY_FAIL_FOR=timetug PATH="$T/notify-bin:$PATH" VERSION=1.2.3 GH_TOKEN=unused \
+  "$STEP_SHELL" -e "$T/notify.sh" >/dev/null 2>&1 || NOTIFY_STATUS=$?
+[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug-shared)" ] ||
+  fail "notify: the dispatch to timetug was not the only one: $(cat "$NOTIFY_CALLS")"
+[ "$NOTIFY_STATUS" = 0 ] || fail "notify: the step failed as if a dispatch to timetug had been made: $(cat "$NOTIFY_CALLS")"
 
 # --- a stub gh: logs every call, answers /commits/<sha>/pulls from $STUB/labels/<sha> ---
 mkdir -p "$T/bin"
