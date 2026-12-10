@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the "Compute the version" step of .github/workflows/release.yml and pins the shape of the
-# workflow's notify job (the dispatch to the dependents).
+# Tests the "Compute the version" step of .github/workflows/release.yml and pins the retired 1.x lane:
+# a dispatch only, behind the exact `confirm: "release 1.x"` string, with no dependent notified.
 #
 # The step's run: script is extracted from the workflow and executed in throwaway git repositories
 # with a stub `gh` on PATH, so the real script is what is tested, not a copy of it.
@@ -25,9 +25,7 @@ job = document['jobs']['publish']
 def check(condition, message):
     if not condition:
         sys.exit(f'FAIL: {workflow}: {message}')
-# This is the 1.x branch: the Swift line releases 1.x.y from here, and main (the Rust line) releases 2.x.
-triggers = document.get(True, document.get('on'))
-check(triggers.get('push') == {'branches': ['1.x']}, "the push trigger must be exactly the branch 1.x")
+# This is the 1.x branch, retired: it releases only when dispatched on purpose from refs/heads/1.x.
 check(job.get('if') == "github.ref == 'refs/heads/1.x'", "job publish must run only for refs/heads/1.x")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
@@ -53,94 +51,81 @@ if triggers.get('push') != {'branches': ['1.x']}:
     sys.exit(f'FAIL: {workflow}: the push trigger must be exactly the branch 1.x')
 PY
 
-# --- the notify job: pinned shape, then its dispatch step executed against a stub gh ---
-"$PYTHON" - "$WORKFLOW" "$T/notify.sh" <<'PY'
+
+# --- the retired 1.x lane: a dispatch only, confirmed, and no dependent is notified ---
+"$PYTHON" - "$WORKFLOW" "$T/gate.sh" <<'PY'
 import re, sys, yaml
 workflow, script = sys.argv[1:]
-jobs = yaml.safe_load(open(workflow))['jobs']
+document = yaml.safe_load(open(workflow))
 def check(condition, message):
     if not condition:
-        sys.exit(f'FAIL: {workflow}: notify: {message}')
-check('notify' in jobs, "job notify must exist")
-job = jobs['notify']
-check(job.get('needs') in ('publish', ['publish']), "job notify must need exactly publish")
-check(job.get('if') == "needs.publish.outputs.version != ''", "job notify must run only when publish released a version")
-check(job.get('environment') == 'bump', "job notify must use the bump environment")
-check(job.get('runs-on') == 'ubuntu-latest', "job notify must run on ubuntu-latest")
-check('continue-on-error' not in job, "job notify must not set continue-on-error (a failed dispatch must fail the run)")
-check(job.get('permissions') == {'contents': 'read'}, "job notify must have only contents: read")
+        sys.exit(f'FAIL: {workflow}: {message}')
+triggers = document.get(True, document.get('on')) or {}
+check(set(triggers) == {'workflow_dispatch'}, f"the only trigger must be workflow_dispatch (got {sorted(triggers)})")
+inputs = (triggers.get('workflow_dispatch') or {}).get('inputs') or {}
+check(inputs.get('confirm', {}).get('required') is True, "the confirm input must be required")
+jobs = document['jobs']
+check(set(jobs) == {'publish'}, f"the only job must be publish (got {sorted(jobs)})")
+job = jobs['publish']
+# Nothing publishes to a dependent any more: the downstream bumps are made by hand.
+whole = open(workflow).read()
+for forbidden in ('dispatches', 'library-released', 'create-github-app-token'):
+    check(forbidden not in whole, f"the retired 1.x workflow must not contain {forbidden!r} (downstream bumps are made by hand)")
 steps = job['steps']
-check(len(steps) == 2, "job notify must have exactly two steps (token, dispatch)")
-token, dispatch = steps
-for step in steps:
-    check('continue-on-error' not in step, f"step {step.get('id') or step.get('name')!r} must not set continue-on-error")
-check(token.get('id') == 'app', "the first step must be the token step with id: app")
-check(token.get('uses') == 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510',
-      "the token step must use actions/create-github-app-token pinned to the reviewed SHA")
-check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
-                            'private-key': '${{ secrets.BUMP_APP_PRIVATE_KEY }}',
-                            'owner': '${{ github.repository_owner }}',
-                            'repositories': 'timetug,timetug-shared',
-                            'permission-contents': 'write'},
-      "the token step must be scoped to repositories: timetug,timetug-shared with only permission-contents: write (repository_dispatch) and read app-id/private-key from the bump environment")
-check(dispatch.get('env') == {'GH_TOKEN': '${{ steps.app.outputs.token }}',
-                              'VERSION': '${{ needs.publish.outputs.version }}'},
-      "the dispatch step env must be exactly GH_TOKEN (app token) and VERSION (publish output)")
-run = dispatch.get('run', '')
-check('${{' not in run, "the dispatch script must not contain ${{ }} (the version only reaches it through env)")
-check(re.search(r'for dependent in timetug timetug-shared;', run) is not None,
-      "the dispatch must loop over exactly: timetug timetug-shared")
-check('gh api "repos/binary-companion/$dependent/dispatches"' in run, "the dispatch must call repos/binary-companion/$dependent/dispatches")
-fields = re.findall(r'-f\s+"?([^\s"]+)"?', run)
-check(sorted(fields) == sorted(['event_type=library-released',
-                                'client_payload[library]=calendar-connectors',
-                                'client_payload[version]=$VERSION']),
-      f"the dispatch fields must be exactly event_type, client_payload[library], client_payload[version] (got {fields})")
+gate = [s for s in steps if s.get('id') == 'confirm']
+check(len(gate) == 1, "job publish must have exactly one step with id: confirm")
+check(gate[0].get('env') == {'CONFIRM': '${{ inputs.confirm }}'},
+      "the confirm step env must be exactly CONFIRM: ${{ inputs.confirm }}")
+run = gate[0].get('run', '')
+check('${{' not in run, "the confirm script must not contain ${{ }} (the value only reaches it through env)")
+check("'release 1.x'" in run, "the confirm script must compare with the exact string 'release 1.x'")
+check('::error::' in run, "the confirm script must fail loudly with ::error:: on a wrong confirmation")
+create = [i for i, step in enumerate(steps) if 'gh release create' in str(step.get('run', ''))]
+check(create and steps.index(gate[0]) < create[0], "the confirm step must run before any gh release create")
 open(script, 'w').write(run)
 PY
-mkdir -p "$T/notify-bin"
-# The stub records every call and fails (HTTP 502) for each dependent named in $NOTIFY_FAIL_FOR.
-cat > "$T/notify-bin/gh" <<'STUB'
+mkdir -p "$T/gate-bin"
+# The stub records calls, so a publish on a wrong confirmation would be visible.
+cat > "$T/gate-bin/gh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$NOTIFY_CALLS"
-for failing in ${NOTIFY_FAIL_FOR:-}; do
-  case " $* " in
-    *" repos/binary-companion/$failing/dispatches "*) echo "gh: HTTP 502" >&2; exit 1 ;;
-  esac
-done
+printf '%s\n' "$*" >> "$GATE_CALLS"
 STUB
-chmod +x "$T/notify-bin/gh"
-NOTIFY_CALLS="$T/notify-calls"; export NOTIFY_CALLS
-# run_notify <fail-for>: sets NOTIFY_STATUS and fills $NOTIFY_CALLS. The step runs under `bash -e`, as
-# the runner runs a run: script with no shell: set.
-run_notify() {
-  : > "$NOTIFY_CALLS"; NOTIFY_STATUS=0
-  NOTIFY_FAIL_FOR="${1-}" PATH="$T/notify-bin:$PATH" VERSION=1.2.3 GH_TOKEN=unused \
-    "$STEP_SHELL" -e "$T/notify.sh" >/dev/null 2>&1 || NOTIFY_STATUS=$?
+chmod +x "$T/gate-bin/gh"
+GATE_CALLS="$T/gate-calls"; export GATE_CALLS
+# run_gate <confirm>: sets GATE_STATUS and fills $GATE_CALLS.
+run_gate() {
+  : > "$GATE_CALLS"; GATE_STATUS=0
+  CONFIRM="${1-}" PATH="$T/gate-bin:$PATH" "$STEP_SHELL" -e "$T/gate.sh" >"$T/gate-stdout" 2>&1 || GATE_STATUS=$?
 }
-dispatch_call() { # dispatch_call <dependent>
-  printf 'api repos/binary-companion/%s/dispatches -f event_type=library-released -f client_payload[library]=calendar-connectors -f client_payload[version]=1.2.3' "$1"
-}
-
-# N1. Both dependents succeed: exactly one dispatch each, in order, with the same payload.
-run_notify ""
-[ "$NOTIFY_STATUS" = 0 ] || fail "the notify dispatch step failed against the stub gh"
-[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
-  fail "the notify dispatch made the wrong calls: $(cat "$NOTIFY_CALLS")"
-
-# N2. A failing dispatch to one dependent must not stop the other, and must still fail the job.
-for failing in timetug timetug-shared; do
-  run_notify "$failing"
-  [ "$NOTIFY_STATUS" != 0 ] || fail "notify: a failed dispatch to $failing did not fail the step"
-  [ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
-    fail "notify: with $failing failing, both dependents must still be tried: $(cat "$NOTIFY_CALLS")"
+# G1. The exact confirmation passes and publishes nothing by itself.
+run_gate 'release 1.x'
+[ "$GATE_STATUS" = 0 ] || fail "the confirm step refused the exact string 'release 1.x'"
+[ ! -s "$GATE_CALLS" ] || fail "the confirm step must not publish: $(cat "$GATE_CALLS")"
+# G2. Anything else fails loudly and publishes nothing.
+for wrong in '' 'release 1' 'release 1.x ' 'Release 1.x' 'release 1.x; gh release create 9.9.9' 'yes'; do
+  run_gate "$wrong"
+  [ "$GATE_STATUS" != 0 ] || fail "the confirm step accepted '$wrong'"
+  grep -q '::error::' "$T/gate-stdout" || fail "the confirm step gave no ::error:: for '$wrong'"
+  [ ! -s "$GATE_CALLS" ] || fail "a refused confirmation still published: $(cat "$GATE_CALLS")"
 done
 
-# N3. Both fail: both are tried and the step fails.
-run_notify "timetug timetug-shared"
-[ "$NOTIFY_STATUS" != 0 ] || fail "notify: failed dispatches to both dependents did not fail the step"
-[ "$(cat "$NOTIFY_CALLS")" = "$(dispatch_call timetug; echo; dispatch_call timetug-shared)" ] ||
-  fail "notify: with both failing, both dependents must still be tried: $(cat "$NOTIFY_CALLS")"
+# --- README.md: the branch says it is retired, and its release section says how a release is made ---
+"$PYTHON" - <<'PY'
+import sys
+lines = [line.strip() for line in open('README.md') if line.strip()]
+retired = 'This branch is the retired Swift implementation (1.x). The library is Rust on `main` from 2.0.0.'
+if lines[0] != retired:
+    sys.exit(f'FAIL: README.md first line must be the retired statement, got {lines[0]!r}')
+text = open('README.md').read()
+for needle in ('workflow_dispatch', 'confirm', 'by hand'):
+    if needle not in text:
+        sys.exit(f'FAIL: README.md releases section must mention {needle!r}')
+agents = open('AGENTS.md').read()
+if 'retired' not in agents:
+    sys.exit('FAIL: AGENTS.md must state that 1.x is the retired Swift line')
+if 'library-released' in agents or 'Bump dependencies' in agents:
+    sys.exit('FAIL: AGENTS.md still describes the notify job; the dependents are bumped by hand')
+PY
 
 # --- a stub gh: logs every call, answers /commits/<sha>/pulls from $STUB/labels/<sha> ---
 mkdir -p "$T/bin"

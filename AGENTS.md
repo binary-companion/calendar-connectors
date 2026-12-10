@@ -2,7 +2,7 @@
 
 ## What this is
 
-The portable calendar connector library used by TimeTug (Mac now, Windows next). It imports nothing from TimeTug and nothing Apple-only, has no package dependencies, and builds and passes its tests on Linux and Windows (x64 and ARM64). Platform adapters (Keychain, Network.framework loopback, EventKit, Windows Credential Locker) live in the apps, never here.
+The portable calendar connector library. This branch is the retired Swift implementation (1.x); the library is Rust on `main` from 2.0.0. It imports nothing from TimeTug and nothing Apple-only, has no package dependencies, and builds and passes its tests on Linux and Windows (x64 and ARM64). Platform adapters (Keychain, Network.framework loopback, EventKit, Windows Credential Locker) live in the apps, never here.
 
 ## Repositories
 
@@ -38,7 +38,7 @@ With the `semver:major` label each check is skipped with a notice; the checks ar
 
 ## Release flow
 
-Do not tag by hand. Merging a pull request to `1.x` (the Swift line; `main` is the Rust line from 2.0.0) runs `release.yml`: the highest `semver:*` label among the pull requests merged since the latest tag picks the bump (patch by default), the workflow tags and publishes. After a version is published, the `notify` job of `release.yml` dispatches `library-released` to `timetug` and to `timetug-shared` (one dispatch each; a failure to reach one does not stop the other, and fails the run), whose `Bump dependencies` workflows open a "Bump calendar-connectors to X.Y.Z" pull request (opened by `timetug-bot`, never merged by it). The loop is proven only once the first bump pull request has run; until then the owner checks that it opened, and moves the pin by hand if it did not. Breaking changes to `docs/api.md` need `semver:major`. The agent never merges or publishes; the owner does.
+`1.x` is the retired Swift line (`main` is the Rust library from 2.0.0). Do not tag by hand and do not merge expecting a release: merging publishes nothing. `release.yml` runs only through `workflow_dispatch` on the `1.x` ref, and only when the required `confirm` input is exactly `release 1.x`; any other value fails before a tag is created. When dispatched, the highest `semver:*` label among the pull requests merged since the latest tag picks the bump (patch by default), and the optional `version` input (`X.Y.Z`) recovers a release. The workflow no longer notifies `timetug` or `timetug-shared`: their pin bumps are made by hand. Breaking changes to `docs/api.md` need `semver:major`. The agent never merges or publishes; the owner does.
 
 ## Finding code
 
