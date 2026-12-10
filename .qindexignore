@@ -7,3 +7,6 @@
 docs/superpowers/plans/
 target/
 vectors/
+# This repository has no generated bindings of its own; the patterns stay for parity with timetug-shared.
+kotlin/generated/
+swift/TimeTugKit/Sources/TimeTugKitGenerated/

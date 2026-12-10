@@ -476,7 +476,7 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 - **Persisted data.** `connections.json` and `sync-state.json` keep the 1.x format byte for byte; files written by
   1.x load unchanged (`fixtures/persisted-formats` is frozen and replayed by the tests). A 1.x reader of files written
   by 2.x is not promised.
-- Behaviour is meant to be identical: every 1.x Swift test has a Rust counterpart (`docs/rust-port/test-parity.md`
+- Behaviour is meant to be identical: every 1.x Swift test has a Rust counterpart (`docs/history/rust-port/test-parity.md`
   lists the 12 that are not applicable and why), and golden vectors from the Swift code (`vectors/`) pin recurrence,
   time zone, PKCE and iCalendar edge cases.
 

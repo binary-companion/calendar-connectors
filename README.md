@@ -4,7 +4,7 @@ A portable library that reads and writes calendars through Google, Microsoft Gra
 
 ## Crates
 
-In `crates/`: `calendar-core` (model, connector and source traits, stores, recurrence), `calendar-oauth` (PKCE and refresh), `calendar-ical`, `calendar-google`, `calendar-microsoft`, `calendar-caldav`, `calendar-ical-subscription`, `calendar-test-support`. The public Rust API reference, with runnable examples, is [docs/api.md](docs/api.md); the host supplies HTTP through the `HttpTransport` trait ([docs/host-http-contract.md](docs/host-http-contract.md)). Every test of the Swift package has a Rust counterpart ([docs/rust-port/test-parity.md](docs/rust-port/test-parity.md)); the files that 1.x wrote on users' disks ([fixtures/persisted-formats](fixtures/persisted-formats)) and the golden vectors from the Swift code ([vectors](vectors/README.md)) are replayed by the Rust tests.
+In `crates/`: `calendar-core` (model, connector and source traits, stores, recurrence), `calendar-oauth` (PKCE and refresh), `calendar-ical`, `calendar-google`, `calendar-microsoft`, `calendar-caldav`, `calendar-ical-subscription`, `calendar-test-support`. The public Rust API reference, with runnable examples, is [docs/api.md](docs/api.md); the host supplies HTTP through the `HttpTransport` trait ([docs/host-http-contract.md](docs/host-http-contract.md)). Every test of the Swift package has a Rust counterpart ([docs/history/rust-port/test-parity.md](docs/history/rust-port/test-parity.md)); the files that 1.x wrote on users' disks ([fixtures/persisted-formats](fixtures/persisted-formats)) and the golden vectors from the Swift code ([vectors](vectors/README.md)) are replayed by the Rust tests.
 
 ## Use (Rust, 2.x on `v2`)
 
