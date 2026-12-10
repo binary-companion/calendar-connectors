@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: tracking
     steps:
-      - uses: binary-companion/.github/.github/actions/track@00af5758a4b89a1c08088890d2fd549e24f8516e # main
+      - uses: binary-companion/.github/.github/actions/track@ceada9bfe72e417a457114c66d2d40ff3fa1240e # main
         with:
           app-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
