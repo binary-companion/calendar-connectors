@@ -1,0 +1,10 @@
+{
+  "calendar-caldav": 125,
+  "calendar-core": 298,
+  "calendar-google": 220,
+  "calendar-ical": 75,
+  "calendar-ical-subscription": 119,
+  "calendar-microsoft": 170,
+  "calendar-oauth": 56,
+  "calendar-test-support": 54
+}
