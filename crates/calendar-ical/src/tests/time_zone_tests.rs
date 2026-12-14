@@ -483,10 +483,15 @@ fn ensure_time_zones_reports_a_failed_definition_and_leaves_the_calendar_untouch
         end,
         counting_conversion,
     );
-    conversions_so_far();
+    let reached = conversions_so_far();
     assert!(
         matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
         "a failed definition must be reported, got {failed:?}"
+    );
+    assert_eq!(
+        reached,
+        berlin_conversions + 1,
+        "the failure must come after the first zone's definition was staged in full, not before it"
     );
     assert_eq!(
         resource, before,
