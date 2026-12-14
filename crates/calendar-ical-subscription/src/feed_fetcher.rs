@@ -260,8 +260,7 @@ impl FeedFetcher {
         if reference.scheme().is_some() {
             return Some(reference);
         }
-        let joined = base.parsed()?.join(location).ok()?;
-        UrlString::parse(joined.as_str())
+        base.resolve_relative(location)
     }
 
     /// The transport's failure, without the link. `SourceError::Network` is the transport's contract, but a message

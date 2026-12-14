@@ -46,20 +46,6 @@ fn url_accept_vector() {
 }
 
 #[test]
-fn as_str_keeps_the_original_text_and_parsed_normalizes() {
-    let url = UrlString::parse("HTTPS://EXAMPLE.COM/Path").unwrap();
-    assert_eq!(url.as_str(), "HTTPS://EXAMPLE.COM/Path");
-    let parsed = url.parsed().unwrap();
-    assert_eq!(parsed.as_str(), "https://example.com/Path");
-    assert!(
-        UrlString::parse("relative/path")
-            .unwrap()
-            .parsed()
-            .is_none()
-    );
-}
-
-#[test]
 fn serde_round_trips_the_original_text() {
     let url = UrlString::parse("https://example.com").unwrap();
     let json = serde_json::to_string(&url).unwrap();
@@ -102,7 +88,7 @@ fn parse_never_panics_on_odd_input() {
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         if let Some(url) = UrlString::parse(&s) {
-            let _ = (url.scheme(), url.host(), url.parsed());
+            let _ = (url.scheme(), url.host(), url.resolve_relative("."));
         }
     }
 }
