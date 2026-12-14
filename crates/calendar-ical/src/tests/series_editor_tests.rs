@@ -21,11 +21,20 @@ fn window() -> DateInterval {
     DateInterval::new(la_time!(2026, 8, 1, 0), la_time!(2027, 1, 1, 0))
 }
 
+/// The events of `r` in the test window. The zone conversion is total, so these tests unwrap it; the failure path is
+/// covered in `time_zone_tests`.
+fn events(r: &EventResource) -> Vec<calendar_core::model::CalendarEvent> {
+    EventReader::events_in(r, &window(), &context()).expect("the conversion is total")
+}
+
 fn starts(r: &EventResource) -> Vec<Timestamp> {
-    EventReader::events_in(r, &window(), &context())
-        .iter()
-        .map(|e| e.start)
-        .collect()
+    events(r).iter().map(|e| e.start).collect()
+}
+
+/// The override for `slot`, unwrapping both the total conversion and the "is a slot" answer, which these tests assert.
+fn override_for(r: &EventResource, slot: Timestamp) -> Option<crate::component::ICalComponent> {
+    crate::series_editor::SeriesEditor::override_in(r, slot, &la())
+        .expect("the conversion is total")
 }
 
 fn value<'a>(component: &'a crate::component::ICalComponent, name: &str) -> Option<&'a str> {
@@ -41,8 +50,7 @@ fn master_value(r: &EventResource, name: &str) -> Option<String> {
 #[test]
 fn override_for_a_slot_copies_the_master() {
     let r = resource(WEEKLY_SERIES);
-    let copy =
-        crate::series_editor::SeriesEditor::override_in(&r, la_time!(2026, 9, 22), &la()).unwrap();
+    let copy = override_for(&r, la_time!(2026, 9, 22)).unwrap();
     assert_eq!(value(&copy, "RECURRENCE-ID"), Some("20260922T100000"));
     assert_eq!(
         copy.property("RECURRENCE-ID").unwrap().parameter("TZID"),
@@ -55,15 +63,12 @@ fn override_for_a_slot_copies_the_master() {
         copy.property("SUMMARY").map(|p| p.text()).as_deref(),
         Some("Team sync")
     );
-    let existing =
-        crate::series_editor::SeriesEditor::override_in(&r, la_time!(2026, 9, 15), &la()).unwrap();
+    let existing = override_for(&r, la_time!(2026, 9, 15)).unwrap();
     assert_eq!(
         existing.property("SUMMARY").map(|p| p.text()).as_deref(),
         Some("Team sync (moved)")
     );
-    assert!(
-        crate::series_editor::SeriesEditor::override_in(&r, la_time!(2026, 9, 23), &la()).is_none()
-    );
+    assert!(override_for(&r, la_time!(2026, 9, 23)).is_none());
 }
 
 #[test]
@@ -102,7 +107,7 @@ fn shift_moves_slots_exdates_and_unmoved_overrides() {
     let mut events = vec![master];
     events.extend(r.overrides().into_iter().cloned());
     r.set_events(events);
-    SeriesEditor::shift(&mut r, 3600.0, &la());
+    SeriesEditor::shift(&mut r, 3600.0, &la()).unwrap();
     let override_event = r.overrides()[0].clone();
     assert_eq!(
         value(&override_event, "RECURRENCE-ID"),
@@ -157,7 +162,7 @@ END:VCALENDAR",
     ));
     r.set_events(vec![master]);
     // 25 hours between the two local midnights in Los Angeles: still one day.
-    SeriesEditor::shift(&mut r, 90_000.0, &la());
+    SeriesEditor::shift(&mut r, 90_000.0, &la()).unwrap();
     assert_eq!(master_value(&r, "EXDATE").as_deref(), Some("20261107"));
 }
 
@@ -173,7 +178,7 @@ fn prune_drops_what_no_longer_matches() {
     let mut events = vec![master];
     events.extend(r.overrides().into_iter().cloned());
     r.set_events(events);
-    SeriesEditor::prune_unmatched(&mut r, &la());
+    SeriesEditor::prune_unmatched(&mut r, &la()).unwrap();
     assert!(r.overrides().is_empty());
     assert!(master_value(&r, "EXDATE").is_none());
 }
@@ -378,6 +383,7 @@ fn all_day_split_after_a_spring_forward_day_keeps_the_day_before_the_slot() {
         ),
         &ctx,
     )
+    .expect("the conversion is total")
     .iter()
     .map(|e| e.start)
     .collect();
@@ -402,10 +408,12 @@ fn timed_split_across_the_november_change_keeps_the_head_strictly_before_the_slo
     for slot in [nov1, nov8] {
         let (head, tail) = SeriesEditor::split(&r, slot, "new-uid", &la(), now()).unwrap();
         let h: Vec<Timestamp> = EventReader::events_in(&head, &wide, &context())
+            .expect("the conversion is total")
             .iter()
             .map(|e| e.start)
             .collect();
         let t: Vec<Timestamp> = EventReader::events_in(&tail, &wide, &context())
+            .expect("the conversion is total")
             .iter()
             .map(|e| e.start)
             .collect();

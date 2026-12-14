@@ -7,6 +7,7 @@ use calendar_core::source_types::{SeriesSource, SourceError};
 use calendar_ical::{EventReader, EventResource};
 
 use crate::source::CalDavCalendarSource;
+use crate::source_write::ical_failure;
 
 fn source_error(error: SourceError) -> Failure {
     Failure::Source(error)
@@ -43,6 +44,7 @@ impl SeriesSource for CalDavCalendarSource {
             reply.response.header("ETag").map(str::to_string),
         );
         EventReader::series_of(&resource, &context)
+            .map_err(ical_failure)?
             .ok_or_else(|| source_error(SourceError::NotFound))
     }
 }

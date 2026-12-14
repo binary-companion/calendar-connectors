@@ -27,8 +27,18 @@ fn occurrence(series_id: &str, original_start: Timestamp) -> Option<SeriesInfo> 
     })
 }
 
+/// The events of `text` in `window`. The zone conversion is total, so a test that is not about a failed lookup
+/// unwraps it; the failure path is covered in `time_zone_tests`.
+fn events_in(
+    text: &str,
+    window: &DateInterval,
+    context: &crate::event_reader::EventReadContext,
+) -> Vec<calendar_core::model::CalendarEvent> {
+    EventReader::events_in(&resource(text), window, context).expect("the conversion is total")
+}
+
 fn weekly_events() -> Vec<calendar_core::model::CalendarEvent> {
-    EventReader::events_in(&resource(WEEKLY_SERIES), &september(), &context())
+    events_in(WEEKLY_SERIES, &september(), &context())
 }
 
 #[test]
@@ -139,11 +149,7 @@ fn attendees_self_and_participation() {
 
 #[test]
 fn no_self_addresses_gives_nil_participation() {
-    let events = EventReader::events_in(
-        &resource(WEEKLY_SERIES),
-        &september(),
-        &context_named("4F2A.ics", &[]),
-    );
+    let events = events_in(WEEKLY_SERIES, &september(), &context_named("4F2A.ics", &[]));
     let first = &events[0];
     assert_eq!(first.participation, None);
     assert!(first.attendees.iter().all(|a| !a.is_self));
@@ -153,12 +159,12 @@ fn no_self_addresses_gives_nil_participation() {
 fn override_moved_into_window_is_shown_and_its_slot_is_not() {
     // A window holding only Wednesday the 16th: the override is in it; its slot (Tuesday the 15th) is not.
     let window = DateInterval::new(la_time!(2026, 9, 16, 0), la_time!(2026, 9, 17, 0));
-    let events = EventReader::events_in(&resource(WEEKLY_SERIES), &window, &context());
+    let events = events_in(WEEKLY_SERIES, &window, &context());
     let titles: Vec<&str> = events.iter().map(|e| e.title.as_str()).collect();
     assert_eq!(titles, vec!["Team sync (moved)"]);
     // A window holding only Tuesday the 15th shows nothing: the occurrence moved away.
     let slot = DateInterval::new(la_time!(2026, 9, 15, 0), la_time!(2026, 9, 16, 0));
-    assert!(EventReader::events_in(&resource(WEEKLY_SERIES), &slot, &context()).is_empty());
+    assert!(events_in(WEEKLY_SERIES, &slot, &context()).is_empty());
 }
 
 #[test]
@@ -173,8 +179,8 @@ DTEND:20260915T180000Z
 SUMMARY:Just this one
 END:VEVENT
 END:VCALENDAR";
-    let events = EventReader::events_in(
-        &resource(text),
+    let events = events_in(
+        text,
         &september(),
         &context_named("only.ics", &["mailto:me@icloud.test"]),
     );
@@ -190,7 +196,7 @@ fn cancelled_override_is_returned_cancelled() {
         "SUMMARY:Team sync (moved)",
         "SUMMARY:Team sync (moved)\nSTATUS:CANCELLED",
     );
-    let events = EventReader::events_in(&resource(&text), &september(), &context());
+    let events = events_in(&text, &september(), &context());
     let moved = events
         .iter()
         .find(|e| e.title == "Team sync (moved)")
@@ -210,8 +216,8 @@ SUMMARY:One off
 TRANSP:TRANSPARENT
 END:VEVENT
 END:VCALENDAR";
-    let events = EventReader::events_in(
-        &resource(text),
+    let events = events_in(
+        text,
         &september(),
         &context_named("single.ics", &["mailto:me@icloud.test"]),
     );
@@ -237,8 +243,8 @@ RRULE:FREQ=WEEKLY;COUNT=2
 SUMMARY:Offsite
 END:VEVENT
 END:VCALENDAR";
-    let events = EventReader::events_in(
-        &resource(text),
+    let events = events_in(
+        text,
         &september(),
         &context_named("day.ics", &["mailto:me@icloud.test"]),
     );
@@ -261,7 +267,7 @@ END:VCALENDAR";
 #[test]
 fn unreadable_rule_shows_first_occurrence_and_overrides() {
     let text = WEEKLY_SERIES.replace("RRULE:FREQ=WEEKLY;BYDAY=TU", "RRULE:FREQ=FORTNIGHTLY");
-    let events = EventReader::events_in(&resource(&text), &september(), &context());
+    let events = events_in(&text, &september(), &context());
     let starts: Vec<_> = events.iter().map(|e| e.start).collect();
     assert_eq!(
         starts,
@@ -272,31 +278,43 @@ fn unreadable_rule_shows_first_occurrence_and_overrides() {
 #[test]
 fn windows_tzid_is_resolved() {
     let text = WEEKLY_SERIES.replace("TZID=America/Los_Angeles", "TZID=Pacific Standard Time");
-    let events = EventReader::events_in(&resource(&text), &september(), &context());
+    let events = events_in(&text, &september(), &context());
     assert_eq!(events[0].start, la_time!(2026, 9, 1));
 }
 
 #[test]
 fn master_occurrence_and_series_lookups() {
     let r = resource(WEEKLY_SERIES);
-    let master = EventReader::master_event_of(&r, &context()).unwrap();
+    let master = EventReader::master_event_of(&r, &context())
+        .expect("the conversion is total")
+        .unwrap();
     assert_eq!(master.event_id, "4F2A.ics");
     assert_eq!(master.series, occurrence("4F2A.ics", la_time!(2026, 9, 1)));
     assert_eq!(
         EventReader::occurrence_in(&r, la_time!(2026, 9, 22), &context())
+            .expect("the conversion is total")
             .map(|e| e.event_id)
             .as_deref(),
         Some("4F2A.ics#20260922T170000Z")
     );
     assert_eq!(
         EventReader::occurrence_in(&r, la_time!(2026, 9, 15), &context())
+            .expect("the conversion is total")
             .map(|e| e.title)
             .as_deref(),
         Some("Team sync (moved)")
     );
-    assert!(EventReader::occurrence_in(&r, la_time!(2026, 9, 8), &context()).is_none()); // excluded
-    assert!(EventReader::occurrence_in(&r, la_time!(2026, 9, 23), &context()).is_none()); // not a slot
-    let series = EventReader::series_of(&r, &context()).unwrap();
+    assert_eq!(
+        EventReader::occurrence_in(&r, la_time!(2026, 9, 8), &context()),
+        Ok(None)
+    ); // excluded
+    assert_eq!(
+        EventReader::occurrence_in(&r, la_time!(2026, 9, 23), &context()),
+        Ok(None)
+    ); // not a slot
+    let series = EventReader::series_of(&r, &context())
+        .expect("the conversion is total")
+        .unwrap();
     assert_eq!(series.series_id, "4F2A.ics");
     assert_eq!(
         series.recurrence.rules.first().map(|rule| rule.frequency),

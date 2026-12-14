@@ -192,17 +192,21 @@ impl CalDavCalendarSource {
         let context = self.context(calendar_id, &zone, name, Some(etag.to_string()));
         if let Some(original_start) = original_start
             && let Some(occurrence) = EventReader::occurrence_in(resource, original_start, &context)
+                .map_err(ical_failure)?
         {
             return Ok(occurrence);
         }
         // A resource with overrides but no master (an invite to single occurrences) reads as its first override.
         let everything = DateInterval::new(Timestamp::MIN, Timestamp::MAX);
-        EventReader::master_event_of(resource, &context)
-            .or_else(|| {
-                EventReader::events_in(resource, &everything, &context)
-                    .into_iter()
-                    .next()
-            })
+        if let Some(master) =
+            EventReader::master_event_of(resource, &context).map_err(ical_failure)?
+        {
+            return Ok(master);
+        }
+        EventReader::events_in(resource, &everything, &context)
+            .map_err(ical_failure)?
+            .into_iter()
+            .next()
             .ok_or_else(|| WriteError::NotFound.into())
     }
 
@@ -216,9 +220,11 @@ impl CalDavCalendarSource {
     pub(crate) fn master_start(
         resource: &EventResource,
         calendar_zone: &Zone,
-    ) -> Option<Timestamp> {
-        let master = resource.master()?;
-        EventReader::timing_of(master, &resource.resolver(), calendar_zone).map(|t| t.start)
+    ) -> Result<Option<Timestamp>, ICalError> {
+        let Some(master) = resource.master() else {
+            return Ok(None);
+        };
+        Ok(EventReader::timing_of(master, &resource.resolver(), calendar_zone)?.map(|t| t.start))
     }
 
     /// Whether the server would tell anyone but the account about a change: any attendee that is not the account, or an
@@ -258,14 +264,17 @@ impl CalDavCalendarSource {
         if Self::is_recurring(&fresh.resource)
             && let Some(slot) = reference.original_start
         {
-            let occurrence = EventReader::occurrence_in(&fresh.resource, slot, &context);
+            let occurrence = EventReader::occurrence_in(&fresh.resource, slot, &context)
+                .map_err(ical_failure)?;
             if scope != RecurrenceScope::AllInSeries {
                 return occurrence.ok_or_else(|| WriteError::NotFound.into());
             }
             // A whole-series edit is judged against the series master, so another client's change to the series shows up
             // even when the occurrence the caller read has its own values. The caller's base is an occurrence, so the
             // timing stays the occurrence's.
-            if let Some(mut master) = EventReader::master_event_of(&fresh.resource, &context) {
+            if let Some(mut master) =
+                EventReader::master_event_of(&fresh.resource, &context).map_err(ical_failure)?
+            {
                 if let Some(occurrence) = occurrence {
                     master.start = occurrence.start;
                     master.end = occurrence.end;
@@ -282,6 +291,7 @@ impl CalDavCalendarSource {
             return Err(WriteError::NotFound.into());
         }
         EventReader::master_event_of(&fresh.resource, &context)
+            .map_err(ical_failure)?
             .ok_or_else(|| WriteError::NotFound.into())
     }
 
@@ -365,13 +375,16 @@ impl CalDavCalendarSource {
                 Some(etag),
             );
             let everything = DateInterval::new(Timestamp::MIN, Timestamp::MAX);
-            if let Some(existing) =
-                EventReader::master_event_of(&resource, &context).or_else(|| {
-                    EventReader::events_in(&resource, &everything, &context)
-                        .into_iter()
-                        .next()
-                })
-            {
+            let existing =
+                EventReader::master_event_of(&resource, &context).map_err(ical_failure)?;
+            let existing = match existing {
+                Some(existing) => Some(existing),
+                None => EventReader::events_in(&resource, &everything, &context)
+                    .map_err(ical_failure)?
+                    .into_iter()
+                    .next(),
+            };
+            if let Some(existing) = existing {
                 return Err(WriteError::AlreadyExists(Box::new(existing)).into());
             }
         }
@@ -465,7 +478,8 @@ impl CalDavCalendarSource {
                     && is_occurrence
                     && Self::is_recurring(&current.resource)
                     && let Some(slot) = reference.original_start
-                    && let Some(first) = Self::master_start(&current.resource, zone)
+                    && let Some(first) =
+                        Self::master_start(&current.resource, zone).map_err(ical_failure)?
                     && slot > first
                 {
                     return this
@@ -536,15 +550,18 @@ impl CalDavCalendarSource {
             is_occurrence,
             calendar_zone,
         );
-        // Swift's `defer`: the time zone of a new timing gets its `VTIMEZONE`.
+        // Swift's `defer`: the time zone of a new timing gets its `VTIMEZONE`. A failure there is returned in place of
+        // a successful result, so a calendar that names a zone it could not define is never reported as written.
         if let Some(timing) = &patch.timing
             && let Some(zone) = &timing.time_zone
         {
-            resource.ensure_time_zones(
-                std::slice::from_ref(zone),
-                timing.start,
-                add_seconds(timing.start, 20.0 * 366.0 * 86_400.0),
-            );
+            resource
+                .ensure_time_zones(
+                    std::slice::from_ref(zone),
+                    timing.start,
+                    add_seconds(timing.start, 20.0 * 366.0 * 86_400.0),
+                )
+                .map_err(ical_failure)?;
         }
         result
     }
@@ -589,7 +606,7 @@ impl CalDavCalendarSource {
             if patch.recurrence != FieldUpdate::Keep {
                 return Err(unsupported(EventField::Recurrence));
             }
-            let mut over = SeriesEditor::override_in(resource, slot, calendar_zone)
+            let mut over = SeriesEditor::override_in(resource, slot, calendar_zone)?
                 .ok_or(WriteError::NotFound)?;
             EventWriter::apply(
                 patch,
@@ -598,7 +615,7 @@ impl CalDavCalendarSource {
                 organizer.as_deref(),
                 Some(calendar_zone),
             )?;
-            SeriesEditor::set_override(over, slot, resource, calendar_zone);
+            SeriesEditor::set_override(over, slot, resource, calendar_zone)?;
             return Ok(Some(slot));
         }
         if resource.master().is_none() {
@@ -627,6 +644,7 @@ impl CalDavCalendarSource {
         // .allInSeries, or .thisAndFollowing at the first occurrence.
         let mut master = resource.master().cloned().ok_or(WriteError::NotFound)?;
         let timing = EventReader::timing_of(&master, &resource.resolver(), calendar_zone)
+            .map_err(ical_failure)?
             .ok_or(WriteError::NotFound)?;
         let mut master_patch = patch.clone();
         let mut delta = 0.0;
@@ -653,10 +671,10 @@ impl CalDavCalendarSource {
         events.extend(resource.overrides().into_iter().cloned());
         resource.set_events(events);
         if delta != 0.0 {
-            SeriesEditor::shift(resource, delta, calendar_zone);
+            SeriesEditor::shift(resource, delta, calendar_zone)?;
         }
         if patch.recurrence != FieldUpdate::Keep {
-            SeriesEditor::prune_unmatched(resource, calendar_zone);
+            SeriesEditor::prune_unmatched(resource, calendar_zone)?;
         }
         Ok(None)
     }
@@ -767,7 +785,8 @@ impl CalDavCalendarSource {
                 return Err(WriteError::Invalid(Self::SLOT_MESSAGE.to_string()).into());
             };
             if effective == RecurrenceScope::ThisAndFollowing
-                && let Some(first) = Self::master_start(&current.resource, zone)
+                && let Some(first) =
+                    Self::master_start(&current.resource, zone).map_err(ical_failure)?
                 && slot <= first
             {
                 effective = RecurrenceScope::AllInSeries;
@@ -784,23 +803,24 @@ impl CalDavCalendarSource {
         if resource.master().is_none() {
             // A resource of overrides only: drop the occurrence (and, for this and following, the later ones).
             let resolver = resource.resolver();
-            let remaining: Vec<ICalComponent> = resource
-                .overrides()
-                .into_iter()
-                .filter(
-                    |vevent| match EventReader::recurrence_id_of(vevent, &resolver, zone) {
-                        None => true,
-                        Some(id) => {
-                            if effective == RecurrenceScope::ThisInstance {
-                                id != slot
-                            } else {
-                                id < slot
-                            }
+            let mut remaining: Vec<ICalComponent> = Vec::new();
+            for vevent in resource.overrides() {
+                let keep = match EventReader::recurrence_id_of(vevent, &resolver, zone)
+                    .map_err(ical_failure)?
+                {
+                    None => true,
+                    Some(id) => {
+                        if effective == RecurrenceScope::ThisInstance {
+                            id != slot
+                        } else {
+                            id < slot
                         }
-                    },
-                )
-                .cloned()
-                .collect();
+                    }
+                };
+                if keep {
+                    remaining.push(vevent.clone());
+                }
+            }
             if remaining.len() == resource.overrides().len() {
                 return Err(WriteError::NotFound.into());
             }
@@ -960,13 +980,13 @@ impl CalDavCalendarSource {
                 let slot = reference
                     .original_start
                     .ok_or_else(|| WriteError::Invalid(Self::SLOT_MESSAGE.to_string()))?;
-                let mut over = SeriesEditor::override_in(resource, slot, calendar_zone)
+                let mut over = SeriesEditor::override_in(resource, slot, calendar_zone)?
                     .ok_or(WriteError::NotFound)?;
                 if !AttendeeMapper::set_response(response, &mut over, &me) {
                     return Err(unsupported(EventField::Attendees));
                 }
                 EventWriter::touch(&mut over, stamp, false);
-                SeriesEditor::set_override(over, slot, resource, calendar_zone);
+                SeriesEditor::set_override(over, slot, resource, calendar_zone)?;
                 Ok(Some(slot))
             }
             RecurrenceScope::AllInSeries => {

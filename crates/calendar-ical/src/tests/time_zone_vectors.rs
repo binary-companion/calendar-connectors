@@ -63,7 +63,10 @@ fn time_zones_vector() {
             "zone" => {
                 zones += 1;
                 let tzid = input["tzid"].as_str().unwrap();
-                let actual = resolver.zone_for(tzid).map(|z| z.identifier().to_string());
+                let actual = resolver
+                    .zone_for(tzid)
+                    .expect("the conversion is total")
+                    .map(|z| z.identifier().to_string());
                 let want = expected["zone"].as_str().map(str::to_string);
                 if actual != want {
                     failures.push(format!(
@@ -75,7 +78,10 @@ fn time_zones_vector() {
                 dates += 1;
                 let floating = Zone::named(input["floating"].as_str().unwrap()).unwrap();
                 let value = value_of(&input["value"]);
-                let actual = resolver.date(&value, &floating).map(|t| t.as_millisecond());
+                let actual = resolver
+                    .date(&value, &floating)
+                    .expect("the conversion is total")
+                    .map(|t| t.as_millisecond());
                 let want = expected["instant"].as_i64();
                 if actual != want {
                     failures.push(format!(
@@ -89,6 +95,7 @@ fn time_zones_vector() {
                 let value = value_of(&input["value"]);
                 let actual = resolver
                     .display_zone(&value, &fallback)
+                    .expect("the conversion is total")
                     .identifier()
                     .to_string();
                 let want = expected["zone"].as_str().unwrap();

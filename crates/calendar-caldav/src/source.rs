@@ -27,6 +27,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use crate::account_config::CalDavAccountConfig;
 use crate::dav_url::DavUrl;
 use crate::dav_xml::{Dav, DavProperty, DavResponse, DavXml};
+use crate::source_write::ical_failure;
 use crate::webdav_client::WebDavClient;
 
 #[derive(Clone, Debug)]
@@ -376,7 +377,14 @@ impl CalDavCalendarSource {
             .property("TZID")?
             .value
             .clone();
-        TimeZoneResolver::from_calendar(&calendar).zone_for(&tzid)
+        // This is the server's own hint, not event data: a value that does not name a zone leaves the calendar on its
+        // default zone, as before. The zone-database failure this `Result` can now carry is unreachable (the instant
+        // ranges are one), and this helper is the metadata path rather than one of the event-data boundaries the
+        // finding named, so it keeps its existing shape here.
+        TimeZoneResolver::from_calendar(&calendar)
+            .zone_for(&tzid)
+            .ok()
+            .flatten()
     }
 
     /// `Some(Some(id))` for the calendar that receives invitations, `Some(None)` when the server says none of these,
@@ -512,7 +520,9 @@ impl CalDavCalendarSource {
                 &DavUrl::last_path_component(&url),
                 Some(etag),
             );
-            events.extend(EventReader::events_in(&resource, interval, &context));
+            events.extend(
+                EventReader::events_in(&resource, interval, &context).map_err(ical_failure)?,
+            );
         }
         Ok(events)
     }

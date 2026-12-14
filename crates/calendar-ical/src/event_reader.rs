@@ -16,7 +16,7 @@ use calendar_core::url_string::UrlString;
 use crate::alarm_mapper::AlarmMapper;
 use crate::attendee_mapper::AttendeeMapper;
 use crate::component::ICalComponent;
-use crate::content_line::ICalSerializer;
+use crate::content_line::{ICalError, ICalSerializer};
 use crate::event_resource::EventResource;
 use crate::ical_values::{ICalDateValue, ICalValues};
 use crate::time_zone_resolver::TimeZoneResolver;
@@ -110,17 +110,17 @@ impl EventReader {
         resource: &EventResource,
         window: &DateInterval,
         context: &EventReadContext,
-    ) -> Vec<CalendarEvent> {
+    ) -> Result<Vec<CalendarEvent>, ICalError> {
         let resolver = resource.resolver();
         let mut result: Vec<CalendarEvent> = Vec::new();
         let mut overridden: BTreeSet<Timestamp> = BTreeSet::new();
         for vevent in resource.overrides() {
             let Some(slot) =
-                EventReader::recurrence_id_of(vevent, &resolver, &context.calendar_zone)
+                EventReader::recurrence_id_of(vevent, &resolver, &context.calendar_zone)?
             else {
                 continue;
             };
-            let Some(timing) = EventReader::timing_of(vevent, &resolver, &context.calendar_zone)
+            let Some(timing) = EventReader::timing_of(vevent, &resolver, &context.calendar_zone)?
             else {
                 continue;
             };
@@ -130,10 +130,10 @@ impl EventReader {
             }
         }
         if let Some(master) = resource.master()
-            && let Some(timing) = EventReader::timing_of(master, &resolver, &context.calendar_zone)
+            && let Some(timing) = EventReader::timing_of(master, &resolver, &context.calendar_zone)?
         {
             if let Some(set) =
-                EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)
+                EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?
             {
                 let expansion = set.occurrences(
                     timing.start,
@@ -160,7 +160,7 @@ impl EventReader {
             }
         }
         result.sort_by(|a, b| (a.start, &a.event_id).cmp(&(b.start, &b.event_id)));
-        result
+        Ok(result)
     }
 
     /// The series master in its series form (`event_id` and `series_id` = the resource name, `original_start` = its
@@ -169,12 +169,17 @@ impl EventReader {
     pub fn master_event_of(
         resource: &EventResource,
         context: &EventReadContext,
-    ) -> Option<CalendarEvent> {
+    ) -> Result<Option<CalendarEvent>, ICalError> {
         let resolver = resource.resolver();
-        let master = resource.master()?;
-        let timing = EventReader::timing_of(master, &resolver, &context.calendar_zone)?;
+        let Some(master) = resource.master() else {
+            return Ok(None);
+        };
+        let Some(timing) = EventReader::timing_of(master, &resolver, &context.calendar_zone)?
+        else {
+            return Ok(None);
+        };
         let recurring =
-            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)
+            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?
                 .is_some();
         let mut event = EventReader::map(
             master,
@@ -184,7 +189,7 @@ impl EventReader {
             context,
         );
         event.event_id = context.resource_name.clone();
-        Some(event)
+        Ok(Some(event))
     }
 
     /// The occurrence whose slot is `original_start`: its override, or the master's instance there. `None` when that
@@ -193,27 +198,38 @@ impl EventReader {
         resource: &EventResource,
         original_start: Timestamp,
         context: &EventReadContext,
-    ) -> Option<CalendarEvent> {
+    ) -> Result<Option<CalendarEvent>, ICalError> {
         let resolver = resource.resolver();
         for vevent in resource.overrides() {
-            if EventReader::recurrence_id_of(vevent, &resolver, &context.calendar_zone)
+            if EventReader::recurrence_id_of(vevent, &resolver, &context.calendar_zone)?
                 != Some(original_start)
             {
                 continue;
             }
-            let timing = EventReader::timing_of(vevent, &resolver, &context.calendar_zone)?;
-            return Some(EventReader::map(
+            let Some(timing) = EventReader::timing_of(vevent, &resolver, &context.calendar_zone)?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(EventReader::map(
                 vevent,
                 &timing,
                 Some(original_start),
                 true,
                 context,
-            ));
+            )));
         }
-        let master = resource.master()?;
-        let timing = EventReader::timing_of(master, &resolver, &context.calendar_zone)?;
-        let set =
-            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?;
+        let Some(master) = resource.master() else {
+            return Ok(None);
+        };
+        let Some(timing) = EventReader::timing_of(master, &resolver, &context.calendar_zone)?
+        else {
+            return Ok(None);
+        };
+        let Some(set) =
+            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?
+        else {
+            return Ok(None);
+        };
         let probe = DateInterval::new(original_start, add_seconds(original_start, 1.0));
         let found = set.occurrences(
             timing.start,
@@ -224,35 +240,43 @@ impl EventReader {
             2,
         );
         if !found.starts.contains(&original_start) {
-            return None;
+            return Ok(None);
         }
-        Some(EventReader::map(
+        Ok(Some(EventReader::map(
             master,
             &EventReader::moved(&timing, original_start),
             Some(original_start),
             true,
             context,
-        ))
+        )))
     }
 
     /// Swift `series(of:context:)`.
     pub fn series_of(
         resource: &EventResource,
         context: &EventReadContext,
-    ) -> Option<CalendarSeries> {
+    ) -> Result<Option<CalendarSeries>, ICalError> {
         let resolver = resource.resolver();
-        let master = resource.master()?;
-        let timing = EventReader::timing_of(master, &resolver, &context.calendar_zone)?;
-        let set =
-            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?;
-        Some(CalendarSeries::new(
+        let Some(master) = resource.master() else {
+            return Ok(None);
+        };
+        let Some(timing) = EventReader::timing_of(master, &resolver, &context.calendar_zone)?
+        else {
+            return Ok(None);
+        };
+        let Some(set) =
+            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(CalendarSeries::new(
             context.resource_name.clone(),
             context.calendar_id.clone(),
             timing.start,
             timing.zone,
             timing.is_all_day,
             set,
-        ))
+        )))
     }
 
     // MARK: Parts
@@ -262,9 +286,13 @@ impl EventReader {
         vevent: &ICalComponent,
         resolver: &TimeZoneResolver,
         calendar_zone: &Zone,
-    ) -> Option<EventTimingInfo> {
-        let start_property = vevent.property("DTSTART")?;
-        let start_value = ICalValues::date_value(start_property)?;
+    ) -> Result<Option<EventTimingInfo>, ICalError> {
+        let Some(start_property) = vevent.property("DTSTART") else {
+            return Ok(None);
+        };
+        let Some(start_value) = ICalValues::date_value(start_property) else {
+            return Ok(None);
+        };
         if let ICalDateValue::Date(first) = &start_value {
             let mut length: i64 = 1;
             if let Some(end_property) = vevent.property("DTEND")
@@ -278,20 +306,26 @@ impl EventReader {
             {
                 length = (duration / 86_400.0) as i64;
             }
-            let (start, end) = AllDay::canonical(first, &first.adding_days(length), calendar_zone)?;
-            return Some(EventTimingInfo {
+            let Some((start, end)) =
+                AllDay::canonical(first, &first.adding_days(length), calendar_zone)
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(EventTimingInfo {
                 start,
                 end,
                 zone: calendar_zone.clone(),
                 is_all_day: true,
                 all_day_length: length,
-            });
+            }));
         }
-        let start = resolver.date(&start_value, calendar_zone)?;
+        let Some(start) = resolver.date(&start_value, calendar_zone)? else {
+            return Ok(None);
+        };
         let mut end = start;
         if let Some(end_property) = vevent.property("DTEND")
             && let Some(value) = ICalValues::date_value(end_property)
-            && let Some(date) = resolver.date(&value, calendar_zone)
+            && let Some(date) = resolver.date(&value, calendar_zone)?
             && date >= start
         {
             end = date;
@@ -302,13 +336,13 @@ impl EventReader {
         {
             end = add_seconds(start, duration);
         }
-        Some(EventTimingInfo {
+        Ok(Some(EventTimingInfo {
             start,
             end,
-            zone: resolver.display_zone(&start_value, calendar_zone),
+            zone: resolver.display_zone(&start_value, calendar_zone)?,
             is_all_day: false,
             all_day_length: 0,
-        })
+        }))
     }
 
     /// Swift `recurrenceID(of:resolver:calendarZone:)`.
@@ -316,9 +350,13 @@ impl EventReader {
         vevent: &ICalComponent,
         resolver: &TimeZoneResolver,
         calendar_zone: &Zone,
-    ) -> Option<Timestamp> {
-        let property = vevent.property("RECURRENCE-ID")?;
-        let value = ICalValues::date_value(property)?;
+    ) -> Result<Option<Timestamp>, ICalError> {
+        let Some(property) = vevent.property("RECURRENCE-ID") else {
+            return Ok(None);
+        };
+        let Some(value) = ICalValues::date_value(property) else {
+            return Ok(None);
+        };
         resolver.date(&value, calendar_zone)
     }
 
@@ -330,11 +368,11 @@ impl EventReader {
         zone: &Zone,
         _is_all_day: bool,
         resolver: &TimeZoneResolver,
-    ) -> Option<RecurrenceSet> {
+    ) -> Result<Option<RecurrenceSet>, ICalError> {
         let rule_properties = master.properties_named("RRULE");
         let extra = master.properties_named("RDATE");
         if rule_properties.is_empty() && extra.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut rules: Vec<RecurrenceRule> = Vec::new();
         let mut unparsed: Vec<String> = Vec::new();
@@ -344,19 +382,28 @@ impl EventReader {
                 Err(_) => unparsed.push(ICalSerializer::content_line(property)),
             }
         }
-        let dates = |properties: Vec<&crate::component::ICalProperty>| -> Vec<Timestamp> {
-            properties
-                .into_iter()
-                .flat_map(ICalValues::date_values)
-                .filter_map(|value| resolver.date(&value, zone))
-                .collect()
+        // A date the zone database cannot place is reported, not dropped: an `EXDATE` that vanished would move an
+        // occurrence back into the series, and an `RDATE` that vanished would lose one.
+        let dates = |properties: Vec<&crate::component::ICalProperty>| -> Result<
+            Vec<Timestamp>,
+            ICalError,
+        > {
+            let mut resolved: Vec<Timestamp> = Vec::new();
+            for value in properties.into_iter().flat_map(ICalValues::date_values) {
+                if let Some(date) = resolver.date(&value, zone)? {
+                    resolved.push(date);
+                }
+            }
+            Ok(resolved)
         };
-        Some(RecurrenceSet {
+        let extra_dates = dates(extra)?;
+        let excluded = dates(master.properties_named("EXDATE"))?;
+        Ok(Some(RecurrenceSet {
             rules,
-            extra_dates: Some(dates(extra)),
-            excluded_dates: Some(dates(master.properties_named("EXDATE"))),
+            extra_dates: Some(extra_dates),
+            excluded_dates: Some(excluded),
             unparsed,
-        })
+        }))
     }
 
     fn moved(timing: &EventTimingInfo, start: Timestamp) -> EventTimingInfo {

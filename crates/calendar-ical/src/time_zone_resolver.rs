@@ -9,10 +9,12 @@ use calendar_core::time::Zone;
 use calendar_core::windows_time_zones::WindowsTimeZones;
 
 use crate::component::ICalComponent;
-use crate::content_line::is_whitespace;
+use crate::content_line::{ICalError, is_whitespace};
 use crate::grapheme::{characters, drop_first, is, prefix, split};
 use crate::ical_values::ICalDateValue;
-use crate::zone_support::{is_daylight_saving, known_zones, next_transition};
+use crate::zone_support::{
+    Convert, is_daylight_saving, jiff_instant, known_zones, next_transition,
+};
 
 /// Turns a `TZID` into a `Zone`: an IANA id; the IANA id inside a path-style id (`/mozilla.org/.../America/New_York`);
 /// a Windows name; the file's own `VTIMEZONE` (its `X-LIC-LOCATION`, else the zone Foundation knows with the same
@@ -20,6 +22,24 @@ use crate::zone_support::{is_daylight_saving, known_zones, next_transition};
 #[derive(Clone, Debug, Default)]
 pub struct TimeZoneResolver {
     definitions: BTreeMap<String, ICalComponent>,
+}
+
+/// The zone a `TZID` names on its own: an IANA id, the IANA id inside a path-style id, or a Windows name. Total: it
+/// asks the zone database nothing and reads no `VTIMEZONE`.
+fn zone_by_name(tzid: &str) -> Option<Zone> {
+    let id = tzid.trim_matches(is_whitespace);
+    if let Some(zone) = Zone::named(id) {
+        return Some(zone);
+    }
+    let parts = split(id, '/');
+    if parts.len() > 1 {
+        for start in 1..parts.len() {
+            if let Some(zone) = Zone::named(&parts[start..].join("/")) {
+                return Some(zone);
+            }
+        }
+    }
+    WindowsTimeZones::time_zone_for(id)
 }
 
 impl TimeZoneResolver {
@@ -40,39 +60,67 @@ impl TimeZoneResolver {
     }
 
     /// Swift `zone(for:)`.
-    pub fn zone_for(&self, tzid: &str) -> Option<Zone> {
-        let id = tzid.trim_matches(is_whitespace);
-        if let Some(zone) = Zone::named(id) {
-            return Some(zone);
-        }
-        let parts = split(id, '/');
-        if parts.len() > 1 {
-            for start in 1..parts.len() {
-                if let Some(zone) = Zone::named(&parts[start..].join("/")) {
-                    return Some(zone);
-                }
-            }
-        }
-        if let Some(zone) = WindowsTimeZones::time_zone_for(id) {
-            return Some(zone);
-        }
-        if let Some(definition) = self.definitions.get(id) {
-            return TimeZoneResolver::zone_matching(definition);
-        }
-        None
+    /// `Ok(None)` when nothing fits (an unknown `TZID`); an error when a fitting `VTIMEZONE` exists but the zone
+    /// database could not be asked to place it. The two used to share `None`, which made an unreadable definition look
+    /// like an absent one and let a caller fall back as if the file said nothing.
+    pub fn zone_for(&self, tzid: &str) -> Result<Option<Zone>, ICalError> {
+        self.zone_for_with(tzid, jiff_instant)
     }
 
-    /// The instant a value names. Floating times and dates are read in `zone`; an unknown TZID too.
-    pub fn date(&self, value: &ICalDateValue, floating: &Zone) -> Option<Timestamp> {
+    /// [`zone_for`](TimeZoneResolver::zone_for) with the conversion to the database's instant supplied, so the failure
+    /// path (unreachable with [`jiff_instant`], because both ranges are one) can be exercised by a test.
+    pub(crate) fn zone_for_with(
+        &self,
+        tzid: &str,
+        convert: Convert,
+    ) -> Result<Option<Zone>, ICalError> {
+        if let Some(zone) = zone_by_name(tzid) {
+            return Ok(Some(zone));
+        }
+        if let Some(definition) = self.definitions.get(tzid.trim_matches(is_whitespace)) {
+            return TimeZoneResolver::zone_matching_with(definition, convert);
+        }
+        Ok(None)
+    }
+
+    /// A zone chosen by name alone: the IANA identifier, the identifier inside a path-style one, or a Windows name.
+    /// This never consults the zone database, so it is total; it is what a caller wants when it holds only a
+    /// `TZID` and must not read the file's own `VTIMEZONE` (an empty resolver's `zone_for` is the same lookup, but
+    /// this says so at the call site instead of discarding a `Result`).
+    pub fn zone_for_name_only(tzid: &str) -> Option<Zone> {
+        zone_by_name(tzid)
+    }
+
+    /// The instant a value names. Floating times and dates are read in `zone`; an unknown TZID too. `Ok(None)` is a
+    /// value that names no instant (a date outside the range, a local time the zone cannot place); a zone database
+    /// failure is an error, so an unreadable `VTIMEZONE` is never quietly read as the calendar's zone instead.
+    pub fn date(
+        &self,
+        value: &ICalDateValue,
+        floating: &Zone,
+    ) -> Result<Option<Timestamp>, ICalError> {
+        self.date_with(value, floating, jiff_instant)
+    }
+
+    /// [`date`](TimeZoneResolver::date) with the conversion supplied, so a test can inject a failure.
+    pub(crate) fn date_with(
+        &self,
+        value: &ICalDateValue,
+        floating: &Zone,
+        convert: Convert,
+    ) -> Result<Option<Timestamp>, ICalError> {
         match value {
-            ICalDateValue::Date(day) => AllDay::start_of_day(day, floating),
-            ICalDateValue::Utc(instant) => Some(*instant),
+            ICalDateValue::Date(day) => Ok(AllDay::start_of_day(day, floating)),
+            ICalDateValue::Utc(instant) => Ok(Some(*instant)),
             ICalDateValue::Local { local, tzid } => {
-                let resolved = tzid
-                    .as_deref()
-                    .and_then(|tzid| self.zone_for(tzid))
-                    .unwrap_or_else(|| floating.clone());
-                civil::date_from(
+                let resolved = match tzid {
+                    Some(tzid) => match self.zone_for_with(tzid, convert)? {
+                        Some(zone) => zone,
+                        None => floating.clone(),
+                    },
+                    None => floating.clone(),
+                };
+                Ok(civil::date_from(
                     local.date.year,
                     local.date.month,
                     local.date.day,
@@ -80,29 +128,47 @@ impl TimeZoneResolver {
                     local.minute,
                     local.second,
                     &resolved,
-                )
+                ))
             }
         }
     }
 
     /// The zone to show a value in: its TZID's zone, UTC for a UTC value, `fallback` for floating times and dates.
-    pub fn display_zone(&self, value: &ICalDateValue, fallback: &Zone) -> Zone {
+    /// A zone database failure is an error, not a fall back to `fallback`.
+    pub fn display_zone(&self, value: &ICalDateValue, fallback: &Zone) -> Result<Zone, ICalError> {
+        self.display_zone_with(value, fallback, jiff_instant)
+    }
+
+    /// [`display_zone`](TimeZoneResolver::display_zone) with the conversion supplied, so a test can inject a failure.
+    pub(crate) fn display_zone_with(
+        &self,
+        value: &ICalDateValue,
+        fallback: &Zone,
+        convert: Convert,
+    ) -> Result<Zone, ICalError> {
         match value {
-            ICalDateValue::Utc(_) => Zone::utc(),
+            ICalDateValue::Utc(_) => Ok(Zone::utc()),
             ICalDateValue::Local {
                 tzid: Some(tzid), ..
-            } => self.zone_for(tzid).unwrap_or_else(|| fallback.clone()),
-            _ => fallback.clone(),
+            } => Ok(self
+                .zone_for_with(tzid, convert)?
+                .unwrap_or_else(|| fallback.clone())),
+            ICalDateValue::Local { tzid: None, .. } | ICalDateValue::Date(_) => {
+                Ok(fallback.clone())
+            }
         }
     }
 
     // MARK: VTIMEZONE matching
 
-    fn zone_matching(definition: &ICalComponent) -> Option<Zone> {
+    fn zone_matching_with(
+        definition: &ICalComponent,
+        convert: Convert,
+    ) -> Result<Option<Zone>, ICalError> {
         if let Some(location) = definition.property("X-LIC-LOCATION")
             && let Some(zone) = Zone::named(&location.value)
         {
-            return Some(zone);
+            return Ok(Some(zone));
         }
         let observances: Vec<&ICalComponent> = definition
             .components
@@ -125,9 +191,14 @@ impl TimeZoneResolver {
             }
             best
         };
-        let standard = latest("STANDARD")?;
-        let standard_offset =
-            TimeZoneResolver::offset(standard.property("TZOFFSETTO").map(|p| p.value.as_str()))?;
+        let Some(standard) = latest("STANDARD") else {
+            return Ok(None);
+        };
+        let Some(standard_offset) =
+            TimeZoneResolver::offset(standard.property("TZOFFSETTO").map(|p| p.value.as_str()))
+        else {
+            return Ok(None);
+        };
         let daylight = latest("DAYLIGHT");
         let daylight_offset = daylight.and_then(|d| {
             TimeZoneResolver::offset(d.property("TZOFFSETTO").map(|p| p.value.as_str()))
@@ -145,8 +216,12 @@ impl TimeZoneResolver {
             .unwrap_or(2000),
         );
         let utc = Zone::utc();
-        let january = civil::date_from(year, 1, 15, 12, 0, 0, &utc)?;
-        let july = civil::date_from(year, 7, 15, 12, 0, 0, &utc)?;
+        let (Some(january), Some(july)) = (
+            civil::date_from(year, 1, 15, 12, 0, 0, &utc),
+            civil::date_from(year, 7, 15, 12, 0, 0, &utc),
+        ) else {
+            return Ok(None);
+        };
         let mut wanted: BTreeSet<i64> = BTreeSet::new();
         wanted.insert(standard_offset);
         if let Some(offset) = daylight_offset {
@@ -165,18 +240,23 @@ impl TimeZoneResolver {
             .collect();
         if let Some(daylight) = daylight
             && let Some(months) = TimeZoneResolver::transition_months_of_rules(daylight, standard)
+            && let Some(start) = civil::date_from(year, 1, 1, 0, 0, 0, &utc)
         {
-            let start = civil::date_from(year, 1, 1, 0, 0, 0, &utc)?;
-            if let Some(found) = candidates.iter().find(|zone| {
-                TimeZoneResolver::transition_months_of_zone(zone, start) == Some(months)
-            }) {
-                return Some(found.clone());
+            // A candidate whose transitions could not be read is not a candidate: only a zone whose months were read
+            // and match may be chosen. A failure to ask the database is a failure, not a non-match, so it cannot
+            // silently promote the first offset candidate below.
+            for zone in &candidates {
+                if TimeZoneResolver::transition_months_of_zone_with(zone, start, convert)?
+                    == Some(months)
+                {
+                    return Ok(Some(zone.clone()));
+                }
             }
         }
-        candidates
+        Ok(candidates
             .into_iter()
             .next()
-            .or_else(|| i32::try_from(standard_offset).ok().and_then(Zone::fixed))
+            .or_else(|| i32::try_from(standard_offset).ok().and_then(Zone::fixed)))
     }
 
     /// `+HHMM`, `-HHMM` or `+HHMMSS` in seconds.
@@ -223,18 +303,26 @@ impl TimeZoneResolver {
         Some([month(daylight)?, month(standard)?])
     }
 
-    fn transition_months_of_zone(zone: &Zone, start: Timestamp) -> Option<[i64; 2]> {
-        let first = next_transition(zone, start)?;
-        let second = next_transition(zone, first)?;
-        let (a, b) = if is_daylight_saving(zone, first)? {
+    fn transition_months_of_zone_with(
+        zone: &Zone,
+        start: Timestamp,
+        convert: Convert,
+    ) -> Result<Option<[i64; 2]>, ICalError> {
+        let Some(first) = next_transition(zone, start, convert)? else {
+            return Ok(None);
+        };
+        let Some(second) = next_transition(zone, first, convert)? else {
+            return Ok(None);
+        };
+        let (a, b) = if is_daylight_saving(zone, first, convert)? {
             (first, second)
         } else {
             (second, first)
         };
         let utc = Zone::utc();
-        Some([
+        Ok(Some([
             civil::components(a, &utc).month,
             civil::components(b, &utc).month,
-        ])
+        ]))
     }
 }

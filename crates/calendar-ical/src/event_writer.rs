@@ -90,7 +90,7 @@ impl EventWriter {
             ],
             vec![vevent],
         ))?;
-        resource.ensure_time_zones(zones, start, end);
+        resource.ensure_time_zones(zones, start, end)?;
         Ok(resource)
     }
 
@@ -235,7 +235,9 @@ impl EventWriter {
                 // `SeriesEditor::split` write it), so write it in that zone too.
                 let from_tzid = start
                     .and_then(|p| p.parameter("TZID"))
-                    .and_then(|tzid| TimeZoneResolver::new().zone_for(tzid));
+                    // A name-only lookup asks the zone database nothing, so it has no failure to report: this call
+                    // site only has the `TZID` and must not read a `VTIMEZONE` the caller did not supply.
+                    .and_then(TimeZoneResolver::zone_for_name_only);
                 let zone = from_tzid
                     .or_else(|| {
                         if is_all_day {

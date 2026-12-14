@@ -9,7 +9,8 @@ use calendar_core::diagnostic_log::{
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{DateInterval, Zone};
 use calendar_ical::{
-    EventReadContext, EventReader, EventResource, ICalComponent, ICalParser, ICalSerializer,
+    EventReadContext, EventReader, EventResource, ICalComponent, ICalError, ICalParser,
+    ICalSerializer,
 };
 
 /// One UID's events from a feed (a master plus its overrides) as the resource the shared `EventReader` expects.
@@ -173,7 +174,7 @@ impl FeedParser {
                 .clone()
                 .or_else(|| retention.as_ref().map(|(_, zone)| zone.clone()))
                 .unwrap_or_else(Zone::utc);
-            let is_unreadable = FeedParser::has_unreadable_rule(&item, &zone);
+            let is_unreadable = FeedParser::has_unreadable_rule(&item, &zone)?;
             if is_unreadable {
                 let rule = UnreadableRule {
                     uid: uid.clone(),
@@ -187,7 +188,7 @@ impl FeedParser {
             }
             if let Some((window, _)) = &retention
                 && !is_unreadable
-                && !FeedParser::is_kept(&item, window, &zone)
+                && !FeedParser::is_kept(&item, window, &zone)?
             {
                 dropped += 1;
                 continue;
@@ -239,7 +240,11 @@ impl FeedParser {
     /// A group is kept when the shared reader finds at least one event or occurrence overlapping the window. The
     /// reader expands rules, dates and exceptions only inside the window (skipping straight to it, with an instance
     /// limit), applies overrides, and decides zero-length and all-day events, so an unbounded series stays cheap.
-    fn is_kept(item: &FeedResource, window: &DateInterval, zone: &Zone) -> bool {
+    fn is_kept(
+        item: &FeedResource,
+        window: &DateInterval,
+        zone: &Zone,
+    ) -> Result<bool, SourceError> {
         let context = EventReadContext::new(
             "feed",
             item.name.clone(),
@@ -248,7 +253,9 @@ impl FeedParser {
             zone.clone(),
             Default::default(),
         );
-        !EventReader::events_in(&item.resource, window, &context).is_empty()
+        Ok(!EventReader::events_in(&item.resource, window, &context)
+            .map_err(ical_failure)?
+            .is_empty())
     }
 
     /// The group's `RRULE` lines, to tell an edited rule from an unchanged one.
@@ -268,16 +275,20 @@ impl FeedParser {
 
     /// True when the group's series master has an `RRULE` the shared reader could not read. A group with no usable
     /// `DTSTART` has no timing to expand from, so it is never checked (and never reported).
-    fn has_unreadable_rule(item: &FeedResource, zone: &Zone) -> bool {
+    fn has_unreadable_rule(item: &FeedResource, zone: &Zone) -> Result<bool, SourceError> {
         let Some(master) = item.resource.master() else {
-            return false;
+            return Ok(false);
         };
         let resolver = item.resource.resolver();
-        let Some(timing) = EventReader::timing_of(master, &resolver, zone) else {
-            return false;
+        let Some(timing) = EventReader::timing_of(master, &resolver, zone).map_err(ical_failure)?
+        else {
+            return Ok(false);
         };
-        EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)
-            .is_some_and(|set| set.has_unreadable_rule())
+        Ok(
+            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)
+                .map_err(ical_failure)?
+                .is_some_and(|set| set.has_unreadable_rule()),
+        )
     }
 
     pub(crate) fn fingerprint_of(feed: &ParsedFeed) -> Vec<u8> {
@@ -371,4 +382,10 @@ impl FeedParser {
             raw.to_string()
         }
     }
+}
+
+/// A zone-database failure while reading a feed. It is reported like any other unreadable input rather than read as
+/// "no events" or "no unreadable rule".
+fn ical_failure(error: ICalError) -> SourceError {
+    SourceError::InvalidResponse(error.to_string())
 }

@@ -128,6 +128,11 @@ fn unfolding_and_content_lines_follow_swift() {
                     ));
                 }
             }
+            // Parsing reads no zone database, so this arm cannot be reached here; naming it keeps the probe's match
+            // exhaustive without a catch-all that would hide the variant appearing where it does not belong.
+            Err(ICalError::ZoneDatabase(message)) => failures.push(format!(
+                "{input:?}: parse_line reached the zone database, which parsing does not read: {message}"
+            )),
         }
     }
     assert_no_failures("swift-probe lines", cases.len(), failures);
@@ -287,8 +292,11 @@ fn vtimezone_text_is_byte_for_byte_swifts() {
         };
         let from = Timestamp::from_second(case["from"].as_f64().unwrap() as i64).unwrap();
         let through = Timestamp::from_second(case["through"].as_f64().unwrap() as i64).unwrap();
-        let actual =
-            VTimeZoneWriter::component(&zone, from, through).map(|c| ICalSerializer::serialize(&c));
+        // The probe is a byte-for-byte comparison with Swift; the zone conversion is total, so a failure here would
+        // mean the ranges drifted, and the panic names that rather than reporting a mismatched definition.
+        let actual = VTimeZoneWriter::component(&zone, from, through)
+            .expect("the conversion is total")
+            .map(|c| ICalSerializer::serialize(&c));
         let expected = case["text"].as_array().map(|_| text(&case["text"]));
         if actual != expected {
             failures.push(format!("{id}: {actual:?}, expected {expected:?}"));
@@ -307,6 +315,7 @@ fn zones_chosen_for_random_vtimezone_definitions_follow_swift() {
         let tzid = case["tzid"].as_str().unwrap();
         let actual = TimeZoneResolver::from_calendar(&calendar)
             .zone_for(tzid)
+            .expect("the conversion is total")
             .map(|z| z.identifier().to_string());
         let expected = case["zone"].as_str().map(str::to_string);
         if actual != expected {

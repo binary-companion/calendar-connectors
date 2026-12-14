@@ -82,8 +82,27 @@ impl EventResource {
         self.calendar.components = components;
     }
 
-    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none).
-    pub fn ensure_time_zones(&mut self, zones: &[Zone], start: Timestamp, end: Timestamp) {
+    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none). Every addition is computed before the
+    /// calendar is touched: a zone whose definition could not be written leaves the resource as it was and reports
+    /// the error, rather than being silently left out of a calendar that still names its `TZID`.
+    pub fn ensure_time_zones(
+        &mut self,
+        zones: &[Zone],
+        start: Timestamp,
+        end: Timestamp,
+    ) -> Result<(), ICalError> {
+        self.ensure_time_zones_with(zones, start, end, crate::zone_support::jiff_instant)
+    }
+
+    /// [`ensure_time_zones`](EventResource::ensure_time_zones) with the conversion to the database's instant supplied,
+    /// so the failure path (unreachable with `jiff_instant`, because both ranges are one) can be exercised by a test.
+    pub(crate) fn ensure_time_zones_with(
+        &mut self,
+        zones: &[Zone],
+        start: Timestamp,
+        end: Timestamp,
+        convert: crate::zone_support::Convert,
+    ) -> Result<(), ICalError> {
         let present: Vec<String> = self
             .calendar
             .components_named("VTIMEZONE")
@@ -98,14 +117,17 @@ impl EventResource {
                     .property("TZID")
                     .is_some_and(|p| p.value == identifier)
             });
-            if !present.iter().any(|id| id == identifier)
-                && !already_added
-                && let Some(definition) = VTimeZoneWriter::component(zone, start, end)
-            {
-                added.push(definition);
+            if !present.iter().any(|id| id == identifier) && !already_added {
+                // `None` is UTC or GMT, which are written with `Z` and need no `VTIMEZONE`.
+                if let Some(definition) =
+                    VTimeZoneWriter::component_with(zone, start, end, convert)?
+                {
+                    added.push(definition);
+                }
             }
         }
         added.append(&mut self.calendar.components);
         self.calendar.components = added;
+        Ok(())
     }
 }

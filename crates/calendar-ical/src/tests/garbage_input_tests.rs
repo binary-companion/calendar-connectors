@@ -102,11 +102,11 @@ fn exercise(resource: &EventResource) {
     let mut copy = resource.clone();
     let _ = SeriesEditor::exclude(slot, &mut copy, &la());
     let mut copy = resource.clone();
-    SeriesEditor::shift(&mut copy, 3600.0, &ny);
+    let _ = SeriesEditor::shift(&mut copy, 3600.0, &ny);
     let mut copy = resource.clone();
-    SeriesEditor::shift(&mut copy, 90_000.0, &la());
+    let _ = SeriesEditor::shift(&mut copy, 90_000.0, &la());
     let mut copy = resource.clone();
-    SeriesEditor::prune_unmatched(&mut copy, &la());
+    let _ = SeriesEditor::prune_unmatched(&mut copy, &la());
     let _ = SeriesEditor::split(resource, slot, "new", &la(), la_time!(2026, 9, 1));
 }
 
