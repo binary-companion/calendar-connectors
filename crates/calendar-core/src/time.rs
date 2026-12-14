@@ -145,11 +145,25 @@ impl Timestamp {
         if seconds.is_nan() {
             return Ok(self);
         }
+        let total = self.saturating_nanosecond_sum(seconds);
+        match Timestamp::from_nanosecond(total) {
+            Some(sum) => Ok(sum),
+            // The failed sum is the one place the direction is read, so the error cannot disagree with the attempt.
+            None => Err(InstantOutOfRange {
+                instant: self,
+                seconds,
+                below_min: total < Timestamp::MIN.as_nanosecond(),
+            }),
+        }
+    }
+
+    /// The nanosecond count `seconds` seconds from this instant, saturating instead of leaving `i128`. Both the checked
+    /// and the saturating arithmetic go through here, so they round and add in exactly one way.
+    fn saturating_nanosecond_sum(self, seconds: f64) -> i128 {
         // `round` saturates an out-of-range `f64` to a huge magnitude, and the cast to `i128` saturates too, so the
-        // sum below cannot overflow and an infinity is simply past the bound.
+        // sum cannot overflow and an infinity is simply past the bound.
         let nanos = (seconds * 1e9).round() as i128;
-        let total = self.as_nanosecond().saturating_add(nanos);
-        Timestamp::from_nanosecond(total).ok_or_else(|| InstantOutOfRange::new(self, seconds))
+        self.as_nanosecond().saturating_add(nanos)
     }
 
     /// Wraps the backing library's value, for this module's own conversions.
@@ -199,18 +213,8 @@ pub struct InstantOutOfRange {
 }
 
 impl InstantOutOfRange {
-    /// The error for moving `instant` by `seconds` past an instant bound.
-    pub fn new(instant: Timestamp, seconds: f64) -> InstantOutOfRange {
-        // A saturating add keeps the comparison well defined even for an infinity, whose cast to `i128` saturates.
-        let nanos = (seconds * 1e9).round() as i128;
-        let below_min =
-            instant.as_nanosecond().saturating_add(nanos) < Timestamp::MIN.as_nanosecond();
-        InstantOutOfRange {
-            instant,
-            seconds,
-            below_min,
-        }
-    }
+    // No constructor is public: only a failed `checked_add_seconds` may report this, so no caller can invent an error
+    // for a move that would have succeeded. The fields are built at that one site from the sum it already computed.
 
     /// The instant the move started from.
     pub fn instant(&self) -> Timestamp {

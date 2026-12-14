@@ -185,3 +185,27 @@ fn zone_without_transitions_gets_one_standard_observance() {
     );
     assert!(component.components_named("DAYLIGHT").is_empty());
 }
+
+/// A zone-database lookup answers about the instant it was given, never about a substituted one. `Timestamp::MIN` is
+/// far from 1970: Europe/London's first offset change is 1847, and it changes again only after the epoch. If a
+/// conversion to the database's own instant fell back to the epoch, a `VTIMEZONE` written from `Timestamp::MIN` would
+/// skip the 1847 observance and start at the epoch. Pinned here because that fallback read as plausible, not broken.
+#[test]
+fn zone_lookups_answer_about_the_instant_given_not_the_epoch() {
+    let london = zone("Europe/London");
+    let component =
+        VTimeZoneWriter::component(&london, Timestamp::MIN, instant(1860, 1, 1)).unwrap();
+    let transitions: Vec<&str> = component
+        .components_named("STANDARD")
+        .into_iter()
+        .chain(component.components_named("DAYLIGHT"))
+        .filter_map(|o| o.property("DTSTART").map(|p| p.value.as_str()))
+        .collect();
+    // 1847-12-01T00:01:15Z at its pre-change offset.
+    assert!(
+        transitions
+            .iter()
+            .any(|dtstart| dtstart.starts_with("18471201")),
+        "a range from Timestamp::MIN must see the 1847 change, got {transitions:?}"
+    );
+}

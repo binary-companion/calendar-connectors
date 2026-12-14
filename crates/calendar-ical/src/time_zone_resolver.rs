@@ -226,7 +226,7 @@ impl TimeZoneResolver {
     fn transition_months_of_zone(zone: &Zone, start: Timestamp) -> Option<[i64; 2]> {
         let first = next_transition(zone, start)?;
         let second = next_transition(zone, first)?;
-        let (a, b) = if is_daylight_saving(zone, first) {
+        let (a, b) = if is_daylight_saving(zone, first)? {
             (first, second)
         } else {
             (second, first)

@@ -207,14 +207,28 @@ fn system_time_interop_is_checked_not_rounded() {
         assert_eq!(system, expected);
     }
 
-    // The epoch is not "slightly rounded": one nanosecond away from it is a different instant.
+    // The epoch is not "slightly rounded": one nanosecond away from it is a different instant. Each neighbour must
+    // round-trip exactly where the host can name it, so this loop cannot pass by skipping every case.
     let neighbours = [parts(0, 1), parts(0, -1), parts(-1, -1)];
     for t in neighbours {
-        if let Some(system) = t.as_system_time() {
+        #[cfg(not(windows))]
+        {
+            let system = t
+                .as_system_time()
+                .expect("1 ns resolution names this exactly");
             let back =
                 Timestamp::from_system_time(system).expect("a SystemTime we made is in range");
             assert_eq!(back, t, "round trip changed {t}");
             assert_ne!(back, parts(0, 0), "{t} collapsed onto the epoch");
+        }
+        #[cfg(windows)]
+        {
+            // Off the 100 ns grid, so Windows must refuse it rather than round it onto a nearby tick.
+            assert_eq!(
+                t.as_system_time(),
+                None,
+                "{t} is off the 100 ns grid and must be refused"
+            );
         }
     }
 }
@@ -278,5 +292,39 @@ fn sub_microsecond_alignment_is_platform_checked() {
         let aligned = parts(1_772_973_296, nanosecond);
         let system = aligned.as_system_time().expect("100 ns resolution");
         assert_eq!(Timestamp::from_system_time(system), Some(aligned));
+    }
+}
+
+/// `Timestamp`'s range is the backing library's range, unchanged. The newtype wraps those constants rather than
+/// choosing bounds of its own, so the nanoseconds of any `Timestamp` are always one the backing library can name.
+/// `calendar-ical` relies on this to convert an instant for a zone-database lookup without a fallback instant: pinning
+/// it here fails loudly if either range is ever narrowed, instead of those lookups silently answering about 1970.
+#[test]
+fn the_instant_range_is_the_zone_database_range() {
+    assert_eq!(
+        Timestamp::MIN.as_nanosecond(),
+        jiff::Timestamp::MIN.as_nanosecond()
+    );
+    assert_eq!(
+        Timestamp::MAX.as_nanosecond(),
+        jiff::Timestamp::MAX.as_nanosecond()
+    );
+    assert_eq!(
+        Timestamp::UNIX_EPOCH.as_nanosecond(),
+        jiff::Timestamp::UNIX_EPOCH.as_nanosecond()
+    );
+
+    // Every instant this type can name converts, including both ends and the values just inside them.
+    for t in [
+        Timestamp::MIN,
+        Timestamp::MAX,
+        Timestamp::UNIX_EPOCH,
+        parts(Timestamp::MIN.as_second(), 0),
+        parts(Timestamp::MAX.as_second(), 0),
+    ] {
+        assert!(
+            jiff::Timestamp::from_nanosecond(t.as_nanosecond()).is_ok(),
+            "{t} must convert"
+        );
     }
 }

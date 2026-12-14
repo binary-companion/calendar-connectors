@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
-use crate::time::{DateInterval, InstantOutOfRange, Now, Zone, add_seconds, seconds_between};
+use crate::time::{DateInterval, Now, Zone, add_seconds, seconds_between};
 
 fn t(second: i64, nanosecond: i32) -> Timestamp {
     Timestamp::from_parts(second, nanosecond).unwrap()
@@ -376,7 +376,11 @@ fn checked_add_seconds_reports_range_errors() {
         let error = value
             .checked_add_seconds(seconds)
             .expect_err("past the bound");
-        assert_eq!(error, InstantOutOfRange::new(value, seconds));
+        // The operands come back as given, so a host can report the move it refused.
+        assert_eq!(error.instant(), value);
+        assert_eq!(error.seconds(), seconds);
+        // The direction is the side the move actually left through. The error carries no public constructor, so this is
+        // the only way to read it: a direction the failed sum disagrees with would be caught here.
         assert_eq!(
             error.below_min(),
             below,

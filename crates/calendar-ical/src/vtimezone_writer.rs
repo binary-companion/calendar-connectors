@@ -52,10 +52,11 @@ impl VTimeZoneWriter {
                 Vec::new(),
             ));
             observances.push(ICalComponent::new(
-                if is_daylight_saving(zone, transition) {
-                    "DAYLIGHT"
-                } else {
-                    "STANDARD"
+                // A zone the database cannot be asked about yields no observance rather than a mislabelled one.
+                match is_daylight_saving(zone, transition) {
+                    Some(true) => "DAYLIGHT",
+                    Some(false) => "STANDARD",
+                    None => break,
                 },
                 properties,
                 Vec::new(),
