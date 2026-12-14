@@ -425,3 +425,23 @@ fn instant_out_of_range_names_its_operands_and_is_an_error() {
     }
     assert_eq!(read(error), "the instant leaves the range of Timestamp");
 }
+
+/// `Zone`'s replacement operations are owned and total: no signature names a backing-library type, and no query can
+/// fail, because the instant range is the zone database's own (pinned by `the_instant_range_is_the_zone_database_range`)
+/// so there is no instant to refuse or fall back from. This is a compile-time assertion: it fails to build while any
+/// of the operations is missing or names a Jiff type.
+#[test]
+fn zone_operations_are_owned_and_total() {
+    let _: fn(&Zone, Timestamp) -> i32 = Zone::offset_seconds;
+    let _: fn(&Zone, Timestamp) -> crate::civil::Components = Zone::components;
+    let _: fn(&Zone, Timestamp) -> Option<crate::time::ZoneTransition> = Zone::next_transition;
+    let _: fn(&Zone, Timestamp) -> bool = Zone::is_dst;
+
+    // The transition data is owned too: domain values only, readable without the rules engine.
+    let zone = Zone::named("America/New_York").expect("a zone every platform knows");
+    let transition = zone
+        .next_transition(t(1_772_000_000, 0))
+        .expect("New York changes its rules");
+    let _: Timestamp = transition.at;
+    let _: i32 = transition.offset_seconds;
+}

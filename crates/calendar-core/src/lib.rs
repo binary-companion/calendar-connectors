@@ -29,7 +29,7 @@ pub mod windows_time_zones;
 pub mod write;
 
 pub use failure::{Failure, Outcome};
-pub use time::{DateInterval, Timestamp, Zone};
+pub use time::{DateInterval, Timestamp, Zone, ZoneTransition};
 pub use url_string::UrlString;
 
 #[cfg(test)]

@@ -26,16 +26,7 @@ pub struct Components {
 
 /// The calendar fields of `t` as seen in `zone`.
 pub fn components(t: Timestamp, zone: &Zone) -> Components {
-    let dt = zone.as_jiff().to_datetime(t.as_jiff());
-    Components {
-        year: i64::from(dt.year()),
-        month: i64::from(dt.month()),
-        day: i64::from(dt.day()),
-        hour: i64::from(dt.hour()),
-        minute: i64::from(dt.minute()),
-        second: i64::from(dt.second()),
-        weekday: i64::from(dt.weekday().to_sunday_one_offset()),
-    }
+    zone.components(t)
 }
 
 /// `Calendar.startOfDay(for:)`: the first instant of the day of `t` in `zone`. A midnight skipped by a daylight-saving

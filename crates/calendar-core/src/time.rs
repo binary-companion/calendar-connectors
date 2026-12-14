@@ -170,11 +170,6 @@ impl Timestamp {
     fn from_jiff(instant: JiffTimestamp) -> Timestamp {
         Timestamp { instant }
     }
-
-    /// The backing library's value, for this crate's conversions. Crate-private: no public accessor names Jiff.
-    pub(crate) fn as_jiff(self) -> JiffTimestamp {
-        self.instant
-    }
 }
 
 impl PartialEq for Timestamp {
@@ -378,10 +373,71 @@ impl Zone {
         self.tz.to_offset(at.instant).seconds()
     }
 
-    /// The underlying `jiff` time zone.
+    /// The calendar fields of `at` as this zone sees it (Foundation's `Calendar.dateComponents`): the civil year,
+    /// month, day, hour, minute, second and weekday, with 1 = Sunday. Unambiguous by construction: an instant names
+    /// exactly one civil time. The domain's [`civil`](crate::civil) operations build on this query.
+    pub fn components(&self, at: Timestamp) -> crate::civil::Components {
+        let dt = self.tz.to_datetime(at.instant);
+        crate::civil::Components {
+            year: i64::from(dt.year()),
+            month: i64::from(dt.month()),
+            day: i64::from(dt.day()),
+            hour: i64::from(dt.hour()),
+            minute: i64::from(dt.minute()),
+            second: i64::from(dt.second()),
+            weekday: i64::from(dt.weekday().to_sunday_one_offset()),
+        }
+    }
+
+    /// `nextDaylightSavingTimeTransition(after:)`: the first change of the zone's total offset strictly after `at`.
+    /// Foundation counts a change of the standard offset (Europe/Moscow 2011) alongside daylight-saving jumps, and so
+    /// does this search; an abbreviation change alone does not count. `None` when the zone has no later change: a
+    /// fixed offset zone answers `None` at every instant.
+    ///
+    /// This is total: every instant of [`Timestamp`] is inside the zone database's range (they are one range, pinned
+    /// by `the_instant_range_is_the_zone_database_range`), so the question never fails or falls back to another
+    /// instant. The answer is owned data: no method of the zone database is exposed.
+    pub fn next_transition(&self, after: Timestamp) -> Option<ZoneTransition> {
+        // The search limit matches the previous seam's: a zone database with only abbreviation changes ends long
+        // before this, and a live zone's offset changes stay far under it.
+        const SEARCH_LIMIT: usize = 10_000;
+        for transition in self.tz.following(after.instant).take(SEARCH_LIMIT) {
+            // The database's own instant, wrapped directly: both types share one range (the newtype holds the backing
+            // value), so this cannot fail and no instant is ever refused or substituted.
+            let at = Timestamp::from_jiff(transition.timestamp());
+            if transition.offset().seconds() != self.offset_seconds(add_seconds(at, -1.0)) {
+                return Some(ZoneTransition {
+                    at,
+                    offset_seconds: transition.offset().seconds(),
+                });
+            }
+        }
+        None
+    }
+
+    /// `isDaylightSavingTime(for:)`: the zone database's own daylight flag at `at`. This is the flag the database's
+    /// rules give, which Foundation reports; zones with "negative" daylight time (Dublin, Casablanca) whose
+    /// convention differs are interpreted at the call sites that need Foundation's reading, not here.
+    pub fn is_dst(&self, at: Timestamp) -> bool {
+        self.tz.to_offset_info(at.instant).dst().is_dst()
+    }
+
+    /// The underlying `jiff` time zone. Still referenced by `calendar-ical`'s transition search and by tests building
+    /// civil instants; the next commit retires it together with those call sites, so no intermediate state leaves the
+    /// workspace uncompilable.
     pub fn as_jiff(&self) -> &TimeZone {
         &self.tz
     }
+}
+
+/// One change of a zone's total offset, owned data the caller can hold without the rules engine: the instant the
+/// new offset takes force and the offset in force from then. Built by [`Zone::next_transition`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneTransition {
+    /// The instant the new offset takes force.
+    pub at: Timestamp,
+    /// The offset from UTC in force from `at`, in seconds east of Greenwich.
+    pub offset_seconds: i32,
 }
 
 /// Only the characters of IANA names, so no lookup can be steered at a path (`../etc/localtime`).
