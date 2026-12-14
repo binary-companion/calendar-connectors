@@ -1,5 +1,9 @@
 //! Port of `TimeZoneTests.swift`.
 
+use std::sync::Mutex;
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil;
@@ -233,6 +237,38 @@ fn never_converts(_at: Timestamp) -> Result<jiff::Timestamp, crate::content_line
     ))
 }
 
+/// Conversions made by [`counting_conversion`]. A `Convert` is a plain `fn` pointer, so it cannot capture its state;
+/// these statics let a test count a call's conversions and fail it at a chosen one. The tests that use them hold
+/// [`CONVERSION_LOCK`], so they cannot see each other's counts.
+static CONVERSIONS: AtomicUsize = AtomicUsize::new(0);
+static FAIL_AFTER: AtomicUsize = AtomicUsize::new(usize::MAX);
+static CONVERSION_LOCK: Mutex<()> = Mutex::new(());
+
+/// Counts the conversion and, after `FAIL_AFTER` of them, fails: the same conversion as production, except that a test
+/// can put the failure after any number of successful questions. That is what makes a failure late rather than
+/// immediate, so the writer is known to have built an observance before it.
+fn counting_conversion(at: Timestamp) -> Result<jiff::Timestamp, crate::content_line::ICalError> {
+    let count = CONVERSIONS.fetch_add(1, Ordering::SeqCst) + 1;
+    if count > FAIL_AFTER.load(Ordering::SeqCst) {
+        return Err(crate::content_line::ICalError::ZoneDatabase(
+            "injected: the conversion failed".to_string(),
+        ));
+    }
+    crate::zone_support::jiff_instant(at)
+}
+
+/// Runs `count` from zero with no injected failure, and fails the call on the conversion after `ok_conversions`.
+fn measure_conversions(ok_conversions: Option<usize>) {
+    CONVERSIONS.store(0, Ordering::SeqCst);
+    FAIL_AFTER.store(ok_conversions.unwrap_or(usize::MAX), Ordering::SeqCst);
+}
+
+fn conversions_so_far() -> usize {
+    let count = CONVERSIONS.load(Ordering::SeqCst);
+    FAIL_AFTER.store(usize::MAX, Ordering::SeqCst);
+    count
+}
+
 /// The writer separates a failed zone-database question from a zone that genuinely has no transitions:
 ///
 /// * Asia/Tokyo has no total-offset change in the range, so it is written as one `STANDARD` observance.
@@ -267,20 +303,48 @@ fn writer_reports_a_failed_conversion_instead_of_a_synthetic_or_partial_definiti
 }
 
 /// A zone that does have transitions must not be written partially when the conversion fails partway: the error is
-/// returned and no `VTIMEZONE` escapes. Europe/Berlin changes offset twice a year, so the range has transitions to
-/// find; the failure is injected from the first call, so the writer cannot have produced even one observance.
+/// returned and no `VTIMEZONE` escapes. Europe/Berlin changes offset twice a year, so 2026-2028 has several
+/// transitions. The first run counts the conversions a whole definition takes; the same range is then asked again with
+/// the failure on its last conversion, so every observance was built before it and the effect is a partial definition
+/// being discarded, not a call that failed on its first question.
 #[test]
 fn writer_does_not_return_a_partial_definition_when_a_later_question_fails() {
+    let _lock = CONVERSION_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let berlin = zone("Europe/Berlin");
-    let failed = VTimeZoneWriter::component_with(
-        &berlin,
-        instant(2026, 1, 1),
-        instant(2028, 1, 1),
-        never_converts,
+    let (start, end) = (instant(2026, 1, 1), instant(2028, 1, 1));
+
+    // Positive control: with every conversion succeeding, this range is written in full. The counts below therefore
+    // describe a call that would otherwise have produced a definition.
+    measure_conversions(None);
+    let written = VTimeZoneWriter::component_with(&berlin, start, end, counting_conversion)
+        .expect("the conversion is total")
+        .expect("Berlin is not UTC, so it gets a definition");
+    let total = conversions_so_far();
+    let observances =
+        written.components_named("STANDARD").len() + written.components_named("DAYLIGHT").len();
+    assert!(
+        observances >= 2,
+        "Berlin changes offset twice a year, so the range must hold observances to discard, got {observances}"
     );
+    assert!(
+        total > observances,
+        "each observance takes more than one conversion, so {observances} observances take more than {observances} \
+         conversions, got {total}"
+    );
+
+    // The failure on the last conversion: the observances before it were built, and the error discards them.
+    measure_conversions(Some(total - 1));
+    let failed = VTimeZoneWriter::component_with(&berlin, start, end, counting_conversion);
+    let reached = conversions_so_far();
     assert!(
         matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
         "a partial definition would claim the zone stops changing where the search stopped, got {failed:?}"
+    );
+    assert_eq!(
+        reached, total,
+        "the failure must come on the last conversion of a full definition, not before it"
     );
 }
 
@@ -353,52 +417,89 @@ fn resolver_does_not_fall_back_to_the_first_offset_candidate_on_failure() {
     );
 }
 
-/// A calendar that already holds one zone's definition must be left exactly as it was when a later zone's definition
-/// cannot be written: no half-updated component list, and no zone silently left out of a calendar that still names
-/// its `TZID`. The failure is reported through the same error the caller already handles.
+/// An `EventResource` holding one `VEVENT` and no `VTIMEZONE`.
+fn fresh_resource() -> crate::event_resource::EventResource {
+    crate::event_resource::EventResource::new(ICalComponent::new(
+        "VCALENDAR",
+        vec![ICalProperty::with_value("VERSION", "2.0")],
+        vec![ICalComponent::new("VEVENT", Vec::new(), Vec::new())],
+    ))
+    .unwrap()
+}
+
+/// A calendar must be left exactly as it was when a zone's definition cannot be written after an earlier one was
+/// staged: no half-updated component list, and no zone silently left out of a calendar that still names its `TZID`.
+/// The first zone's definition is built in full before the second zone's first question fails, so this is the
+/// atomicity the writer promises and not a call that failed before it had anything to lose.
 #[test]
 fn ensure_time_zones_reports_a_failed_definition_and_leaves_the_calendar_untouched() {
+    let _lock = CONVERSION_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let berlin = zone("Europe/Berlin");
     let tokyo = zone("Asia/Tokyo");
-    let mut resource = crate::event_resource::EventResource::new(ICalComponent::new(
-        "VCALENDAR",
-        vec![ICalProperty::with_value("VERSION", "2.0")],
-        vec![ICalComponent::new("VEVENT", Vec::new(), Vec::new())],
-    ))
-    .unwrap();
-    resource
-        .ensure_time_zones(
-            std::slice::from_ref(&tokyo),
-            instant(2026, 1, 1),
-            instant(2027, 1, 1),
+    let (start, end) = (instant(2026, 1, 1), instant(2027, 1, 1));
+
+    // Positive control: with every conversion succeeding, both definitions are staged and added.
+    measure_conversions(None);
+    let mut both = fresh_resource();
+    both.ensure_time_zones_with(
+        &[berlin.clone(), tokyo.clone()],
+        start,
+        end,
+        counting_conversion,
+    )
+    .expect("the conversion is total");
+    conversions_so_far();
+    assert_eq!(
+        both.calendar.components_named("VTIMEZONE").len(),
+        2,
+        "the control run must stage both zones, so the counts describe a call that would succeed"
+    );
+
+    // How many conversions the first zone's definition takes on its own.
+    measure_conversions(None);
+    let mut first = fresh_resource();
+    first
+        .ensure_time_zones_with(
+            std::slice::from_ref(&berlin),
+            start,
+            end,
+            counting_conversion,
         )
         .expect("the conversion is total");
-    let before = resource.clone();
-    assert_eq!(resource.calendar.components_named("VTIMEZONE").len(), 1);
+    let berlin_conversions = conversions_so_far();
+    assert_eq!(first.calendar.components_named("VTIMEZONE").len(), 1);
 
-    // The same call for a fresh calendar, with the conversion failing, writes nothing.
-    let mut fresh = crate::event_resource::EventResource::new(ICalComponent::new(
-        "VCALENDAR",
-        vec![ICalProperty::with_value("VERSION", "2.0")],
-        vec![ICalComponent::new("VEVENT", Vec::new(), Vec::new())],
-    ))
-    .unwrap();
-    let failed = fresh.ensure_time_zones_with(
-        std::slice::from_ref(&tokyo),
-        instant(2026, 1, 1),
-        instant(2027, 1, 1),
-        never_converts,
+    // Fail on the second zone's first conversion: the first zone's definition was staged in full, and the error must
+    // leave the calendar byte-identical.
+    measure_conversions(Some(berlin_conversions));
+    let mut resource = fresh_resource();
+    let before = resource.clone();
+    let before_bytes = resource.serialized();
+    let failed = resource.ensure_time_zones_with(
+        &[berlin.clone(), tokyo.clone()],
+        start,
+        end,
+        counting_conversion,
     );
+    conversions_so_far();
     assert!(
         matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
         "a failed definition must be reported, got {failed:?}"
     );
     assert_eq!(
-        fresh.calendar.components_named("VTIMEZONE").len(),
-        0,
-        "a failed definition must not leave a partial calendar"
+        resource, before,
+        "a staged definition must be discarded with the failure, leaving the calendar as it was"
     );
     assert_eq!(
-        resource, before,
-        "an earlier zone's definition is unchanged"
+        resource.serialized(),
+        before_bytes,
+        "the calendar must be byte-identical after the failure"
+    );
+    assert_eq!(
+        resource.calendar.components_named("VTIMEZONE").len(),
+        0,
+        "a failed definition must not leave a partial calendar"
     );
 }

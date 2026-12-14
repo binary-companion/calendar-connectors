@@ -21,7 +21,10 @@ use calendar_core::time::{DateInterval, Now, Zone};
 use calendar_core::url_string::UrlString;
 use calendar_core::write::types::{EventField, RecurrenceScope};
 use calendar_core::write::writable_source::WritableCalendarSource;
-use calendar_ical::{EventReadContext, EventReader, EventResource, ICalParser, TimeZoneResolver};
+use calendar_ical::{
+    EventReadContext, EventReader, EventResource, ICalComponent, ICalError, ICalParser,
+    TimeZoneResolver,
+};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::account_config::CalDavAccountConfig;
@@ -89,6 +92,20 @@ impl CalDavSourceState {
 }
 
 pub(crate) type UuidMaker = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// How the metadata zone hint is turned into a zone: the file's own `VTIMEZONE` definitions and the `TZID` to place.
+/// A `fn` rather than a direct call so a test can inject the zone-database failure that cannot happen with the real
+/// lookup.
+pub(crate) type MetadataZoneLookup = fn(&ICalComponent, &str) -> Result<Option<Zone>, ICalError>;
+
+/// The metadata zone hint read through the file's own `VTIMEZONE` definitions: the production lookup behind
+/// [`MetadataZoneLookup`].
+pub(crate) fn look_up_metadata_zone(
+    calendar: &ICalComponent,
+    tzid: &str,
+) -> Result<Option<Zone>, ICalError> {
+    TimeZoneResolver::from_calendar(calendar).zone_for(tzid)
+}
 
 /// Everything Swift's initializer takes. The default zone has no default here (a library that reads no environment has
 /// no "current" zone); `make_uuid` defaults to a random uppercase UUID, as Swift's `UUID().uuidString`.
@@ -221,6 +238,15 @@ impl CalDavCalendarSource {
     // MARK: Calendars
 
     pub(crate) async fn load_calendars(&self) -> Outcome<Vec<CalDavCalendarInfo>> {
+        self.load_calendars_with(look_up_metadata_zone).await
+    }
+
+    /// [`load_calendars`](CalDavCalendarSource::load_calendars) with the metadata zone lookup supplied, so a test can
+    /// inject the zone-database failure the real lookup cannot reach (both instant ranges are one).
+    pub(crate) async fn load_calendars_with(
+        &self,
+        look_up_zone: MetadataZoneLookup,
+    ) -> Outcome<Vec<CalDavCalendarInfo>> {
         let (status, answered_by) = self
             .client
             .propfind(
@@ -247,7 +273,8 @@ impl CalDavCalendarSource {
             let Some(id) = self.calendar_id_for(&url) else {
                 continue;
             };
-            let Some(info) = self.calendar_from(response, &id, &default_id) else {
+            let Some(info) = self.calendar_from_with(response, &id, &default_id, look_up_zone)?
+            else {
                 continue;
             };
             list.push(info);
@@ -258,12 +285,15 @@ impl CalDavCalendarSource {
         Ok(list)
     }
 
-    pub(crate) fn calendar_from(
+    /// One calendar's descriptor, or `Ok(None)` when the response is not an event calendar. `look_up_zone` supplies
+    /// the metadata zone lookup, so a test can inject the zone-database failure the real lookup cannot reach.
+    pub(crate) fn calendar_from_with(
         &self,
         response: &DavResponse,
         id: &str,
         default_id: &Option<Option<String>>,
-    ) -> Option<CalDavCalendarInfo> {
+        look_up_zone: MetadataZoneLookup,
+    ) -> Outcome<Option<CalDavCalendarInfo>> {
         let empty = Vec::new();
         let types = response
             .properties
@@ -279,7 +309,7 @@ impl CalDavCalendarSource {
             || has(Dav::CALDAV, "schedule-outbox")
             || has(Dav::CALENDAR_SERVER, "notification")
         {
-            return None;
+            return Ok(None);
         }
         if let Some(set) = response
             .properties
@@ -291,7 +321,7 @@ impl CalDavCalendarSource {
                 .filter_map(|c| c.attributes.get("name").map(|n| n.to_uppercase()))
                 .collect();
             if !names.iter().any(|n| n == "VEVENT") {
-                return None;
+                return Ok(None);
             }
         }
         // A server that does not report privileges is treated as the owner's own calendar.
@@ -317,11 +347,18 @@ impl CalDavCalendarSource {
             can_share: Some(any_of(&["write-acl", "all"]).unwrap_or(false)),
             can_view_private: Some(can_edit),
         };
-        let zone = response
-            .properties
-            .get(&DavProperty::calendar_time_zone())
-            .and_then(|p| Self::zone_from_calendar_time_zone(&p.text))
-            .unwrap_or_else(|| self.default_zone.clone());
+        let zone = match response.properties.get(&DavProperty::calendar_time_zone()) {
+            None => self.default_zone.clone(),
+            Some(property) => {
+                match Self::zone_from_calendar_time_zone_with(&property.text, look_up_zone)
+                    .map_err(ical_failure)?
+                {
+                    // A hint that names no zone leaves the calendar on its default, as before.
+                    None => self.default_zone.clone(),
+                    Some(zone) => zone,
+                }
+            }
+        };
         let display_name = response
             .properties
             .get(&DavProperty::display_name())
@@ -353,7 +390,7 @@ impl CalDavCalendarSource {
         descriptor.provider = Some(self.provider.clone());
         descriptor.supported_availabilities =
             Some(BTreeSet::from([Availability::Busy, Availability::Free]));
-        Some(CalDavCalendarInfo {
+        Ok(Some(CalDavCalendarInfo {
             descriptor,
             url: self.calendar_url(id),
             ctag: response
@@ -365,26 +402,30 @@ impl CalDavCalendarSource {
                 .get(&DavProperty::sync_token())
                 .map(|p| p.trimmed_text().to_string()),
             zone,
-        })
+        }))
     }
 
-    /// The `calendar-timezone` value is a `VCALENDAR` holding one `VTIMEZONE`.
-    pub(crate) fn zone_from_calendar_time_zone(text: &str) -> Option<Zone> {
-        let calendar = ICalParser::parse_text(text).ok()?;
-        let tzid = calendar
+    /// The `calendar-timezone` value is a `VCALENDAR` holding one `VTIMEZONE`. `Ok(None)` when the value names no zone
+    /// (it is not iCalendar, holds no `VTIMEZONE` or `TZID`, or names a zone nothing fits); the zone-database failure a
+    /// `VTIMEZONE` placed by its offsets can now carry is an error, so a hint the database could not be read for is
+    /// never read as an absent one. `look_up_zone` is supplied so a test can inject that failure, which the real
+    /// lookup cannot reach (both instant ranges are one).
+    pub(crate) fn zone_from_calendar_time_zone_with(
+        text: &str,
+        look_up_zone: MetadataZoneLookup,
+    ) -> Result<Option<Zone>, ICalError> {
+        let Ok(calendar) = ICalParser::parse_text(text) else {
+            return Ok(None);
+        };
+        let Some(tzid) = calendar
             .components_named("VTIMEZONE")
-            .first()?
-            .property("TZID")?
-            .value
-            .clone();
-        // This is the server's own hint, not event data: a value that does not name a zone leaves the calendar on its
-        // default zone, as before. The zone-database failure this `Result` can now carry is unreachable (the instant
-        // ranges are one), and this helper is the metadata path rather than one of the event-data boundaries the
-        // finding named, so it keeps its existing shape here.
-        TimeZoneResolver::from_calendar(&calendar)
-            .zone_for(&tzid)
-            .ok()
-            .flatten()
+            .first()
+            .and_then(|definition| definition.property("TZID"))
+            .map(|property| property.value.clone())
+        else {
+            return Ok(None);
+        };
+        look_up_zone(&calendar, &tzid)
     }
 
     /// `Some(Some(id))` for the calendar that receives invitations, `Some(None)` when the server says none of these,

@@ -99,22 +99,12 @@ impl TimeZoneResolver {
         value: &ICalDateValue,
         floating: &Zone,
     ) -> Result<Option<Timestamp>, ICalError> {
-        self.date_with(value, floating, jiff_instant)
-    }
-
-    /// [`date`](TimeZoneResolver::date) with the conversion supplied, so a test can inject a failure.
-    pub(crate) fn date_with(
-        &self,
-        value: &ICalDateValue,
-        floating: &Zone,
-        convert: Convert,
-    ) -> Result<Option<Timestamp>, ICalError> {
         match value {
             ICalDateValue::Date(day) => Ok(AllDay::start_of_day(day, floating)),
             ICalDateValue::Utc(instant) => Ok(Some(*instant)),
             ICalDateValue::Local { local, tzid } => {
                 let resolved = match tzid {
-                    Some(tzid) => match self.zone_for_with(tzid, convert)? {
+                    Some(tzid) => match self.zone_for(tzid)? {
                         Some(zone) => zone,
                         None => floating.clone(),
                     },
@@ -136,23 +126,11 @@ impl TimeZoneResolver {
     /// The zone to show a value in: its TZID's zone, UTC for a UTC value, `fallback` for floating times and dates.
     /// A zone database failure is an error, not a fall back to `fallback`.
     pub fn display_zone(&self, value: &ICalDateValue, fallback: &Zone) -> Result<Zone, ICalError> {
-        self.display_zone_with(value, fallback, jiff_instant)
-    }
-
-    /// [`display_zone`](TimeZoneResolver::display_zone) with the conversion supplied, so a test can inject a failure.
-    pub(crate) fn display_zone_with(
-        &self,
-        value: &ICalDateValue,
-        fallback: &Zone,
-        convert: Convert,
-    ) -> Result<Zone, ICalError> {
         match value {
             ICalDateValue::Utc(_) => Ok(Zone::utc()),
             ICalDateValue::Local {
                 tzid: Some(tzid), ..
-            } => Ok(self
-                .zone_for_with(tzid, convert)?
-                .unwrap_or_else(|| fallback.clone())),
+            } => Ok(self.zone_for(tzid)?.unwrap_or_else(|| fallback.clone())),
             ICalDateValue::Local { tzid: None, .. } | ICalDateValue::Date(_) => {
                 Ok(fallback.clone())
             }
