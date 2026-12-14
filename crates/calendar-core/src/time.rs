@@ -1,18 +1,145 @@
 //! Instants, zones and intervals with Foundation's semantics (conventions section 4).
 
 use std::cmp::Ordering;
+use std::fmt;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::SystemTime;
 
-use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use jiff::Timestamp as JiffTimestamp;
 use jiff::tz::{Offset, TimeZone};
 
 use crate::failure::Outcome;
 
 /// Swift's `now: @Sendable () -> Date` parameters.
-pub type Now = Arc<dyn Fn() -> Timestamp + Send + Sync>;
+pub type Now = Arc<dyn Fn() -> JiffTimestamp + Send + Sync>;
+
+/// An instant on the UTC timeline: Swift's `Date`, as a signed epoch instant with nanosecond precision.
+///
+/// The backing type is private and no accessor names it, so callers can depend on this crate for time without also
+/// depending on the library underneath. Its accessors follow Jiff's `Timestamp`: whole seconds truncated toward zero
+/// plus a signed fractional remainder, so one nanosecond before the epoch is `(0, -1)` and not `(-1, 999_999_999)`.
+/// Ordering, hashing, display, parsing and serde all follow the instant, and the wire form is Jiff's RFC 3339 text,
+/// which is what this crate already writes.
+#[derive(Clone, Copy)]
+pub struct Timestamp {
+    instant: JiffTimestamp,
+}
+
+impl Timestamp {
+    /// The instant `second` whole seconds and `nanosecond` fractional nanoseconds from the Unix epoch. The signs need
+    /// not agree; a mixed pair is normalized like Jiff does, so `(-1, 999_999_999)` is the same instant as `(0, -1)`.
+    /// `None` when the nanoseconds are outside `-999_999_999..=999_999_999` or the pair falls outside the instant
+    /// range.
+    pub fn from_parts(second: i64, nanosecond: i32) -> Option<Timestamp> {
+        JiffTimestamp::new(second, nanosecond)
+            .ok()
+            .map(Timestamp::from_jiff)
+    }
+
+    /// `second` whole seconds since the Unix epoch, truncated toward zero.
+    pub fn as_second(&self) -> i64 {
+        self.instant.as_second()
+    }
+
+    /// The fractional second: the signed remainder, in nanoseconds, that [`Timestamp::as_second`] truncated away.
+    /// Negative before the epoch, zero when the instant sits on a whole second.
+    pub fn subsec_nanosecond(&self) -> i32 {
+        self.instant.subsec_nanosecond()
+    }
+
+    /// Whole milliseconds since the Unix epoch, truncated toward zero.
+    pub fn as_millisecond(&self) -> i64 {
+        self.instant.as_millisecond()
+    }
+
+    /// Nanoseconds since the Unix epoch, signed and lossless.
+    pub fn as_nanosecond(&self) -> i128 {
+        self.instant.as_nanosecond()
+    }
+
+    /// A `SystemTime` naming this instant. `None` when the host's `SystemTime` cannot hold it: the instant is outside
+    /// its range, or its resolution (100 ns on Windows, 1 ns on Unix) cannot name this instant exactly. It is never
+    /// rounded to a coarser instant.
+    pub fn as_system_time(&self) -> Option<SystemTime> {
+        let system = SystemTime::from(self.instant);
+        (JiffTimestamp::try_from(system).ok()? == self.instant).then_some(system)
+    }
+
+    /// The instant `system` names. `None` when it falls outside the instant range.
+    pub fn from_system_time(system: SystemTime) -> Option<Timestamp> {
+        JiffTimestamp::try_from(system)
+            .ok()
+            .map(Timestamp::from_jiff)
+    }
+
+    /// The instant an RFC 3339 timestamp string names (an offset other than `Z` resolves to its UTC instant); `None`
+    /// for text that is not one.
+    pub fn parse(text: &str) -> Option<Timestamp> {
+        text.parse::<JiffTimestamp>().ok().map(Timestamp::from_jiff)
+    }
+
+    /// Wraps the backing library's value, for this module's own conversions.
+    fn from_jiff(instant: JiffTimestamp) -> Timestamp {
+        Timestamp { instant }
+    }
+}
+
+impl PartialEq for Timestamp {
+    fn eq(&self, other: &Timestamp) -> bool {
+        self.instant == other.instant
+    }
+}
+
+impl Eq for Timestamp {}
+
+impl PartialOrd for Timestamp {
+    fn partial_cmp(&self, other: &Timestamp) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Timestamp {
+    fn cmp(&self, other: &Timestamp) -> Ordering {
+        self.instant.cmp(&other.instant)
+    }
+}
+
+impl Hash for Timestamp {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.instant.hash(state);
+    }
+}
+
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.instant.fmt(f)
+    }
+}
+
+impl fmt::Debug for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.instant.fmt(f)
+    }
+}
+
+/// An instant encodes as its RFC 3339 text, exactly as the previous `jiff::Timestamp` field did.
+impl Serialize for Timestamp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.instant.serialize(serializer)
+    }
+}
+
+/// Decoding accepts the same RFC 3339 text the previous `jiff::Timestamp` field accepted.
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
+        JiffTimestamp::deserialize(deserializer).map(Timestamp::from_jiff)
+    }
+}
 
 /// Swift's `Sleeper` (`(Duration) async throws -> Void`) parameters, in seconds. The engine passes one built on its
 /// clock; tests pass one that returns at once and records the durations.
@@ -122,7 +249,7 @@ impl Zone {
     }
 
     /// `secondsFromGMT(for:)`.
-    pub fn offset_seconds(&self, at: Timestamp) -> i32 {
+    pub fn offset_seconds(&self, at: JiffTimestamp) -> i32 {
         self.tz.to_offset(at).seconds()
     }
 
@@ -203,14 +330,14 @@ impl Hash for Zone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DateInterval {
     /// First instant of the interval.
-    pub start: Timestamp,
+    pub start: JiffTimestamp,
     /// Last instant of the interval; not before `start`.
-    pub end: Timestamp,
+    pub end: JiffTimestamp,
 }
 
 impl DateInterval {
     /// Stores both ends as given. Foundation traps when `end` is before `start`; callers here never rely on that.
-    pub fn new(start: Timestamp, end: Timestamp) -> DateInterval {
+    pub fn new(start: JiffTimestamp, end: JiffTimestamp) -> DateInterval {
         DateInterval { start, end }
     }
 
@@ -220,7 +347,7 @@ impl DateInterval {
     }
 
     /// `start <= t <= end`.
-    pub fn contains(&self, t: Timestamp) -> bool {
+    pub fn contains(&self, t: JiffTimestamp) -> bool {
         self.start <= t && t <= self.end
     }
 
@@ -232,26 +359,26 @@ impl DateInterval {
 
 /// `Date.addingTimeInterval`: the sum is rounded to the nearest nanosecond. A NaN leaves `t` unchanged; a result
 /// beyond the range of `Timestamp` saturates.
-pub fn add_seconds(t: Timestamp, seconds: f64) -> Timestamp {
+pub fn add_seconds(t: JiffTimestamp, seconds: f64) -> JiffTimestamp {
     if seconds.is_nan() {
         return t;
     }
     let nanos = (seconds * 1e9).round();
     if nanos >= 1e30 {
-        return Timestamp::MAX;
+        return JiffTimestamp::MAX;
     }
     if nanos <= -1e30 {
-        return Timestamp::MIN;
+        return JiffTimestamp::MIN;
     }
     let total = t.as_nanosecond().saturating_add(nanos as i128);
-    Timestamp::from_nanosecond(total).unwrap_or(if total < 0 {
-        Timestamp::MIN
+    JiffTimestamp::from_nanosecond(total).unwrap_or(if total < 0 {
+        JiffTimestamp::MIN
     } else {
-        Timestamp::MAX
+        JiffTimestamp::MAX
     })
 }
 
 /// `to.timeIntervalSince(from)`.
-pub fn seconds_between(from: Timestamp, to: Timestamp) -> f64 {
+pub fn seconds_between(from: JiffTimestamp, to: JiffTimestamp) -> f64 {
     (to.as_nanosecond() - from.as_nanosecond()) as f64 / 1e9
 }
