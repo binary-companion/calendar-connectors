@@ -300,6 +300,13 @@ const ALIASES: &[(&str, &str)] = &[
 ];
 
 /// Swift's `TimeZone`: an IANA zone or a fixed offset. Equality, ordering and hashing use [`Zone::identifier`].
+/// The rules engine is private; ask the zone for owned domain values instead.
+///
+/// ```compile_fail,E0599
+/// use calendar_core::time::Zone;
+/// let zone = Zone::utc();
+/// let _ = zone.as_jiff();
+/// ```
 #[derive(Clone, Debug)]
 pub struct Zone {
     identifier: String,
@@ -415,18 +422,10 @@ impl Zone {
         None
     }
 
-    /// `isDaylightSavingTime(for:)`: the zone database's own daylight flag at `at`. This is the flag the database's
-    /// rules give, which Foundation reports; zones with "negative" daylight time (Dublin, Casablanca) whose
-    /// convention differs are interpreted at the call sites that need Foundation's reading, not here.
+    /// The zone database's own daylight flag at `at`. Callers that need Foundation's interpretation of "negative"
+    /// daylight time (for example, in Dublin or Casablanca) apply that convention separately.
     pub fn is_dst(&self, at: Timestamp) -> bool {
         self.tz.to_offset_info(at.instant).dst().is_dst()
-    }
-
-    /// The underlying `jiff` time zone. Still referenced by `calendar-ical`'s transition search and by tests building
-    /// civil instants; the next commit retires it together with those call sites, so no intermediate state leaves the
-    /// workspace uncompilable.
-    pub fn as_jiff(&self) -> &TimeZone {
-        &self.tz
     }
 }
 

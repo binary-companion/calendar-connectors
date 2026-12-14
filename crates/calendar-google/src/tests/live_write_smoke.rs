@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use calendar_core::Timestamp;
+use calendar_core::civil::{self, Unit};
 use calendar_core::connection::{ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore};
 use calendar_core::failure::Failure;
 use calendar_core::model::CalendarEvent;
@@ -136,21 +137,10 @@ async fn google_write_smoke() {
 
     // The main flow uses an IANA zone; the UTC spelling is exercised separately (see the module comment).
     let zone = Zone::named("Europe/London").expect("Europe/London");
-    let now = jiff::Timestamp::now();
-    let tomorrow = now
-        .to_zoned(zone.as_jiff().clone())
-        .tomorrow()
-        .expect("tomorrow");
-    let start = tomorrow
-        .with()
-        .hour(3)
-        .minute(0)
-        .second(0)
-        .subsec_nanosecond(0)
-        .build()
-        .expect("03:00 tomorrow")
-        .timestamp();
-    let start = Timestamp::from_nanosecond(start.as_nanosecond()).unwrap();
+    let tomorrow = civil::add(Unit::Day, 1, live_now()(), &zone).expect("tomorrow");
+    let day = civil::components(tomorrow, &zone);
+    let start =
+        civil::date_from(day.year, day.month, day.day, 3, 0, 0, &zone).expect("03:00 tomorrow");
     // The longest series (weekly, six occurrences, from day 2) ends about day 37; the window covers all of it.
     let window = DateInterval::new(
         add_seconds(start, -3600.0),

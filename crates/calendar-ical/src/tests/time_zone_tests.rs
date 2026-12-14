@@ -1,9 +1,5 @@
 //! Port of `TimeZoneTests.swift`.
 
-use std::sync::Mutex;
-use std::sync::PoisonError;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil;
@@ -229,123 +225,39 @@ fn zone_lookups_answer_about_the_instant_given_not_the_epoch() {
     );
 }
 
-/// A conversion that always fails, standing in for a range drift that cannot happen today: the only way to reach the
-/// writer's error path, so the test can prove it is distinct from the database's normal answers.
-fn never_converts(_at: Timestamp) -> Result<jiff::Timestamp, crate::content_line::ICalError> {
-    Err(crate::content_line::ICalError::ZoneDatabase(
-        "injected: the conversion failed".to_string(),
-    ))
-}
-
-/// Conversions made by [`counting_conversion`]. A `Convert` is a plain `fn` pointer, so it cannot capture its state;
-/// these statics let a test count a call's conversions and fail it at a chosen one. The tests that use them hold
-/// [`CONVERSION_LOCK`], so they cannot see each other's counts.
-static CONVERSIONS: AtomicUsize = AtomicUsize::new(0);
-static FAIL_AFTER: AtomicUsize = AtomicUsize::new(usize::MAX);
-static CONVERSION_LOCK: Mutex<()> = Mutex::new(());
-
-/// Counts the conversion and, after `FAIL_AFTER` of them, fails: the same conversion as production, except that a test
-/// can put the failure after any number of successful questions. That is what makes a failure late rather than
-/// immediate, so the writer is known to have built an observance before it.
-fn counting_conversion(at: Timestamp) -> Result<jiff::Timestamp, crate::content_line::ICalError> {
-    let count = CONVERSIONS.fetch_add(1, Ordering::SeqCst) + 1;
-    if count > FAIL_AFTER.load(Ordering::SeqCst) {
-        return Err(crate::content_line::ICalError::ZoneDatabase(
-            "injected: the conversion failed".to_string(),
-        ));
-    }
-    crate::zone_support::jiff_instant(at)
-}
-
-/// Runs `count` from zero with no injected failure, and fails the call on the conversion after `ok_conversions`.
-fn measure_conversions(ok_conversions: Option<usize>) {
-    CONVERSIONS.store(0, Ordering::SeqCst);
-    FAIL_AFTER.store(ok_conversions.unwrap_or(usize::MAX), Ordering::SeqCst);
-}
-
-fn conversions_so_far() -> usize {
-    let count = CONVERSIONS.load(Ordering::SeqCst);
-    FAIL_AFTER.store(usize::MAX, Ordering::SeqCst);
-    count
-}
-
-/// The writer separates a failed zone-database question from a zone that genuinely has no transitions:
-///
-/// * Asia/Tokyo has no total-offset change in the range, so it is written as one `STANDARD` observance.
-/// * The same call with a failing conversion is an error, and no definition at all: it must not fall into the
-///   transitionless path above, whose `STANDARD` observance would encode a zone whose rules were never read, and must
-///   not return a partial series of observances either.
+// Zone queries now consume domain instants directly, so the former conversion-failure injections cannot model a
+// real failure here. The successful answers still need to distinguish no transition from a complete transition list.
 #[test]
-fn writer_reports_a_failed_conversion_instead_of_a_synthetic_or_partial_definition() {
-    let tokyo = zone("Asia/Tokyo");
-    // The normal answer for a transitionless zone: one STANDARD observance, no error.
-    let written = VTimeZoneWriter::component_with(
-        &tokyo,
-        instant(2026, 1, 1),
-        instant(2027, 1, 1),
-        crate::zone_support::jiff_instant,
-    )
-    .expect("the conversion is total")
-    .expect("Tokyo is not UTC, so it gets a definition");
-    assert_eq!(written.components_named("STANDARD").len(), 1);
-
-    // The same question with the conversion failing: an error, and nothing written.
-    let failed = VTimeZoneWriter::component_with(
-        &tokyo,
-        instant(2026, 1, 1),
-        instant(2027, 1, 1),
-        never_converts,
-    );
-    assert!(
-        matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
-        "a failed conversion must not read as a transitionless zone, got {failed:?}"
-    );
-}
-
-/// A zone that does have transitions must not be written partially when the conversion fails partway: the error is
-/// returned and no `VTIMEZONE` escapes. Europe/Berlin changes offset twice a year, so 2026-2028 has several
-/// transitions. The first run counts the conversions a whole definition takes; the same range is then asked again with
-/// the failure on its last conversion, so every observance was built before it and the effect is a partial definition
-/// being discarded, not a call that failed on its first question.
-#[test]
-fn writer_does_not_return_a_partial_definition_when_a_later_question_fails() {
-    let _lock = CONVERSION_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+fn writer_includes_the_transition_at_end_but_not_a_later_one() {
     let berlin = zone("Europe/Berlin");
-    let (start, end) = (instant(2026, 1, 1), instant(2028, 1, 1));
-
-    // Positive control: with every conversion succeeding, this range is written in full. The counts below therefore
-    // describe a call that would otherwise have produced a definition.
-    measure_conversions(None);
-    let written = VTimeZoneWriter::component_with(&berlin, start, end, counting_conversion)
-        .expect("the conversion is total")
-        .expect("Berlin is not UTC, so it gets a definition");
-    let total = conversions_so_far();
-    let observances =
-        written.components_named("STANDARD").len() + written.components_named("DAYLIGHT").len();
-    assert!(
-        observances >= 2,
-        "Berlin changes offset twice a year, so the range must hold observances to discard, got {observances}"
-    );
-    assert!(
-        total > observances,
-        "each observance takes more than one conversion, so {observances} observances take more than {observances} \
-         conversions, got {total}"
-    );
-
-    // The failure on the last conversion: the observances before it were built, and the error discards them.
-    measure_conversions(Some(total - 1));
-    let failed = VTimeZoneWriter::component_with(&berlin, start, end, counting_conversion);
-    let reached = conversions_so_far();
-    assert!(
-        matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
-        "a partial definition would claim the zone stops changing where the search stopped, got {failed:?}"
-    );
+    let end = Timestamp::parse("2027-03-28T01:00:00Z").unwrap();
+    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), end)
+        .unwrap()
+        .unwrap();
+    let starts: Vec<_> = written
+        .components
+        .iter()
+        .map(|component| component.property("DTSTART").unwrap().value.as_str())
+        .collect();
     assert_eq!(
-        reached, total,
-        "the failure must come on the last conversion of a full definition, not before it"
+        starts,
+        [
+            "20250330T020000",
+            "20251026T030000",
+            "20260329T020000",
+            "20261025T030000",
+            "20270328T020000"
+        ]
     );
+}
+
+#[test]
+fn writer_caps_the_number_of_observances() {
+    let berlin = zone("Europe/Berlin");
+    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2300, 1, 1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(written.components.len(), 400);
 }
 
 /// A `VTIMEZONE` with daylight rules but no `X-LIC-LOCATION`, so the resolver must place it by matching offsets and
@@ -378,43 +290,19 @@ fn daylight_definition(tzid: &str) -> ICalComponent {
     )
 }
 
-/// A zone that no definition fits is `Ok(None)`; a failed zone-database question is an error. They used to share
-/// `None`, so a `VTIMEZONE` whose database lookups failed read as "no such zone", and the caller fell back to the
-/// calendar's zone as if the file had said nothing.
 #[test]
-fn resolver_reports_a_failed_conversion_instead_of_no_match() {
-    let resolver =
-        TimeZoneResolver::from_calendar(&calendar_of(daylight_definition("Central European Time")));
-    // Nothing fits an identifier the database does not know and no definition matches: a real no-match.
-    assert_eq!(resolver.zone_for("Nowhere/Special"), Ok(None));
-
-    // The same definition asked with the conversion failing: an error, not `Ok(None)`.
-    let failed = resolver.zone_for_with("Central European Time", never_converts);
-    assert!(
-        matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
-        "a failed conversion must not read as no match, got {failed:?}"
-    );
-}
-
-/// When the daylight rules cannot be placed, the resolver must not quietly choose the first zone whose two offsets
-/// happen to match: that is a guess, not a match, and it used to be the answer because a failure looked like a
-/// non-match in the month check. The failure is reported instead.
-#[test]
-fn resolver_does_not_fall_back_to_the_first_offset_candidate_on_failure() {
-    let definition = daylight_definition("Central European Time");
+fn resolver_places_custom_daylight_rules() {
+    let identifier = "Custom Central European Rules";
+    let definition = daylight_definition(identifier);
     let resolver = TimeZoneResolver::from_calendar(&calendar_of(definition));
-    // The daylight branch is reached (the definition has a DAYLIGHT observance with a BYMONTH rule), so this is the
-    // offset-candidate path, not the fixed-offset fallback.
-    let with_database = resolver.zone_for("Central European Time");
-    assert!(
-        matches!(with_database, Ok(Some(_))),
-        "with the real conversion the definition must place, got {with_database:?}"
-    );
-    let failed = resolver.zone_for_with("Central European Time", never_converts);
-    assert!(
-        matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
-        "a failed conversion must not be answered by an offset guess, got {failed:?}"
-    );
+    assert_eq!(resolver.zone_for("Nowhere/Special"), Ok(None));
+    let placed = resolver.zone_for(identifier).unwrap().unwrap();
+    assert_eq!(placed.offset_seconds(instant(2000, 1, 15)), 3600);
+    assert_eq!(placed.offset_seconds(instant(2000, 7, 15)), 7200);
+    let first = placed.next_transition(instant(2000, 1, 1)).unwrap().at;
+    let second = placed.next_transition(first).unwrap().at;
+    assert_eq!(civil::components(first, &Zone::utc()).month, 3);
+    assert_eq!(civil::components(second, &Zone::utc()).month, 10);
 }
 
 /// An `EventResource` holding one `VEVENT` and no `VTIMEZONE`.
@@ -427,84 +315,25 @@ fn fresh_resource() -> crate::event_resource::EventResource {
     .unwrap()
 }
 
-/// A calendar must be left exactly as it was when a zone's definition cannot be written after an earlier one was
-/// staged: no half-updated component list, and no zone silently left out of a calendar that still names its `TZID`.
-/// The first zone's definition is built in full before the second zone's first question fails, so this is the
-/// atomicity the writer promises and not a call that failed before it had anything to lose.
 #[test]
-fn ensure_time_zones_reports_a_failed_definition_and_leaves_the_calendar_untouched() {
-    let _lock = CONVERSION_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+fn ensure_time_zones_adds_each_definition_once_and_preserves_existing_bytes_on_retry() {
     let berlin = zone("Europe/Berlin");
     let tokyo = zone("Asia/Tokyo");
     let (start, end) = (instant(2026, 1, 1), instant(2027, 1, 1));
-
-    // Positive control: with every conversion succeeding, both definitions are staged and added.
-    measure_conversions(None);
-    let mut both = fresh_resource();
-    both.ensure_time_zones_with(
-        &[berlin.clone(), tokyo.clone()],
-        start,
-        end,
-        counting_conversion,
-    )
-    .expect("the conversion is total");
-    conversions_so_far();
-    assert_eq!(
-        both.calendar.components_named("VTIMEZONE").len(),
-        2,
-        "the control run must stage both zones, so the counts describe a call that would succeed"
-    );
-
-    // How many conversions the first zone's definition takes on its own.
-    measure_conversions(None);
-    let mut first = fresh_resource();
-    first
-        .ensure_time_zones_with(
-            std::slice::from_ref(&berlin),
-            start,
-            end,
-            counting_conversion,
-        )
-        .expect("the conversion is total");
-    let berlin_conversions = conversions_so_far();
-    assert_eq!(first.calendar.components_named("VTIMEZONE").len(), 1);
-
-    // Fail on the second zone's first conversion: the first zone's definition was staged in full, and the error must
-    // leave the calendar byte-identical.
-    measure_conversions(Some(berlin_conversions));
     let mut resource = fresh_resource();
-    let before = resource.clone();
+    let event = resource.events()[0].clone();
+    let zones = [berlin.clone(), Zone::utc(), tokyo, berlin];
+    resource.ensure_time_zones(&zones, start, end).unwrap();
+    let identifiers: Vec<_> = resource
+        .calendar
+        .components_named("VTIMEZONE")
+        .iter()
+        .map(|component| component.property("TZID").unwrap().value.as_str())
+        .collect();
+    assert_eq!(identifiers, ["Europe/Berlin", "Asia/Tokyo"]);
+    assert_eq!(resource.events(), vec![&event]);
+
     let before_bytes = resource.serialized();
-    let failed = resource.ensure_time_zones_with(
-        &[berlin.clone(), tokyo.clone()],
-        start,
-        end,
-        counting_conversion,
-    );
-    let reached = conversions_so_far();
-    assert!(
-        matches!(failed, Err(crate::content_line::ICalError::ZoneDatabase(_))),
-        "a failed definition must be reported, got {failed:?}"
-    );
-    assert_eq!(
-        reached,
-        berlin_conversions + 1,
-        "the failure must come after the first zone's definition was staged in full, not before it"
-    );
-    assert_eq!(
-        resource, before,
-        "a staged definition must be discarded with the failure, leaving the calendar as it was"
-    );
-    assert_eq!(
-        resource.serialized(),
-        before_bytes,
-        "the calendar must be byte-identical after the failure"
-    );
-    assert_eq!(
-        resource.calendar.components_named("VTIMEZONE").len(),
-        0,
-        "a failed definition must not leave a partial calendar"
-    );
+    resource.ensure_time_zones(&zones, start, end).unwrap();
+    assert_eq!(resource.serialized(), before_bytes);
 }

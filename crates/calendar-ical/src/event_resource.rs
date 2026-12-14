@@ -91,18 +91,6 @@ impl EventResource {
         start: Timestamp,
         end: Timestamp,
     ) -> Result<(), ICalError> {
-        self.ensure_time_zones_with(zones, start, end, crate::zone_support::jiff_instant)
-    }
-
-    /// [`ensure_time_zones`](EventResource::ensure_time_zones) with the conversion to the database's instant supplied,
-    /// so the failure path (unreachable with `jiff_instant`, because both ranges are one) can be exercised by a test.
-    pub(crate) fn ensure_time_zones_with(
-        &mut self,
-        zones: &[Zone],
-        start: Timestamp,
-        end: Timestamp,
-        convert: crate::zone_support::Convert,
-    ) -> Result<(), ICalError> {
         let present: Vec<String> = self
             .calendar
             .components_named("VTIMEZONE")
@@ -119,9 +107,7 @@ impl EventResource {
             });
             if !present.iter().any(|id| id == identifier) && !already_added {
                 // `None` is UTC or GMT, which are written with `Z` and need no `VTIMEZONE`.
-                if let Some(definition) =
-                    VTimeZoneWriter::component_with(zone, start, end, convert)?
-                {
+                if let Some(definition) = VTimeZoneWriter::component(zone, start, end)? {
                     added.push(definition);
                 }
             }

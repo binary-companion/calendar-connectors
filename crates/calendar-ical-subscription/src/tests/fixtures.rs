@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
+use calendar_core::civil;
 use calendar_core::connection::Connection;
 use calendar_core::connection::{AuthorizationInteraction, CredentialField, OAuthRedirectSession};
 use calendar_core::failure::{Failure, Outcome};
@@ -33,13 +34,8 @@ pub(super) fn feed_url() -> UrlString {
 }
 
 /// `pt(2026, 9, 1, 10, 0)`: a Pacific wall-clock time as an instant (Swift's `pt(_:_:_:_:_:)`).
-pub(super) fn pt(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Timestamp {
-    let instant = jiff::civil::date(y, mo, d)
-        .at(h, mi, 0, 0)
-        .to_zoned(pacific().as_jiff().clone())
-        .unwrap()
-        .timestamp();
-    Timestamp::from_nanosecond(instant.as_nanosecond()).unwrap()
+pub(super) fn pt(y: i64, mo: i64, d: i64, h: i64, mi: i64) -> Timestamp {
+    civil::date_from(y, mo, d, h, mi, 0, &pacific()).unwrap()
 }
 
 pub(super) fn september() -> DateInterval {
