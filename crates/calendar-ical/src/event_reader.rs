@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::conference_detector::ConferenceDetector;
 use calendar_core::model::{
@@ -11,7 +12,6 @@ use calendar_core::recurrence::rule::RecurrenceRule;
 use calendar_core::recurrence::set::{CalendarSeries, RecurrenceSet};
 use calendar_core::time::{DateInterval, Zone, add_seconds, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::alarm_mapper::AlarmMapper;
 use crate::attendee_mapper::AttendeeMapper;

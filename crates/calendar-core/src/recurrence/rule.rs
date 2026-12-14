@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::swift_split;
 use crate::all_day::CalendarDate;

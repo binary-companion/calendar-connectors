@@ -9,7 +9,7 @@ use calendar_core::connection::{
 };
 use calendar_core::model::{Availability, EventKind, EventStatus, Visibility};
 use calendar_core::source_types::CalendarSource;
-use calendar_core::time::Zone;
+use calendar_core::time::{Timestamp, Zone};
 use calendar_oauth::AccessTokenProvider;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
 use serde_json::json;
@@ -325,7 +325,7 @@ fn malformed_instants_are_none() {
 #[test]
 fn instants_format_as_whole_second_utc_text_rounding_down() {
     let text = GoogleEventMapper::instant_text;
-    assert_eq!(text(jiff::Timestamp::UNIX_EPOCH), "1970-01-01T00:00:00Z");
+    assert_eq!(text(Timestamp::UNIX_EPOCH), "1970-01-01T00:00:00Z");
     assert_eq!(
         text(instant("2026-09-21T10:00:00.999Z")),
         "2026-09-21T10:00:00Z"

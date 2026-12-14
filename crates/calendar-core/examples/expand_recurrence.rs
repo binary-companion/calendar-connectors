@@ -6,8 +6,8 @@
 
 use calendar_core::recurrence::rule::RecurrenceRule;
 use calendar_core::recurrence::set::RecurrenceSet;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{DateInterval, Zone};
-use jiff::Timestamp;
 
 /// Runs the example (public so that the crate's test can call it).
 pub fn main() {
@@ -17,10 +17,10 @@ pub fn main() {
     let set = RecurrenceSet::new(vec![rule]);
 
     // The series starts on Tuesday 2026-09-01 09:00 Berlin time (07:00 UTC) and each occurrence lasts an hour.
-    let anchor: Timestamp = "2026-09-01T07:00:00Z".parse().expect("a valid instant");
+    let anchor = Timestamp::parse("2026-09-01T07:00:00Z").expect("a valid instant");
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z".parse().expect("a valid instant"),
-        "2026-09-30T00:00:00Z".parse().expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-09-30T00:00:00Z").expect("a valid instant"),
     );
 
     let expansion = set.occurrences(

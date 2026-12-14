@@ -1,6 +1,6 @@
 //! Port of `WriteTypesTests.swift`.
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::support::{at, expect_write_error, fields};
 use crate::model::{CalendarEvent, SeriesInfo};

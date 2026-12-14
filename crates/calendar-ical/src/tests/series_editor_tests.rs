@@ -1,10 +1,10 @@
 //! Port of `SeriesEditorTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil;
 use calendar_core::recurrence::rule::RuleEnd;
 use calendar_core::time::{DateInterval, Zone, add_seconds};
 use calendar_core::write::types::{EventField, WriteError};
-use jiff::Timestamp;
 
 use super::fixtures::{WEEKLY_SERIES, at, context, context_named, la, la_time, resource};
 use crate::component::{ICalParameter, ICalProperty};

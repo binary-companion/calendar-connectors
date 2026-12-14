@@ -1,7 +1,7 @@
 //! Port of `EventDraftTests.swift`. `timingRejectsNonFiniteDates` has no Rust counterpart: `jiff::Timestamp` cannot
 //! hold NaN or an infinity, so the finiteness check does not exist (parity table: `n/a`).
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::support::{at, attendee, expect_write_error, fields, iso, named_attendee, zone};
 use crate::model::{

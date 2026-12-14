@@ -1,5 +1,6 @@
 //! Port of `WriteMapperTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::model::Availability;
 use calendar_core::model::{
@@ -14,7 +15,6 @@ use calendar_core::write::event_draft::{AttendeeDraft, EventDraft, EventTiming};
 use calendar_core::write::event_patch::{AttendeeChanges, EventPatch, FieldUpdate};
 use calendar_core::write::types::{ConferenceChange, ConferenceRequest, EventField, WriteError};
 use calendar_test_support::hand_patch;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::write_mapper::{GraphWriteMapper, RecurrenceAnchor};

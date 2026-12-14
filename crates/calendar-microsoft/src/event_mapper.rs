@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::conference_detector::ConferenceDetector;
 use calendar_core::model::{
@@ -13,7 +14,6 @@ use calendar_core::model::{
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
 use calendar_core::windows_time_zones::WindowsTimeZones;
-use jiff::Timestamp;
 
 use crate::dtos::{GraphAttendeeDTO, GraphBodyDTO, GraphCalendarDTO, GraphEventDTO};
 use crate::graph_time::GraphTime;

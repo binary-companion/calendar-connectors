@@ -29,6 +29,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::{ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore};
 use calendar_core::model::CalendarEvent;
 use calendar_core::recurrence::rule::{Frequency, RecurrenceRule, RuleEnd};
@@ -40,7 +41,6 @@ use calendar_test_support::hand_patch;
 use calendar_test_support::live::{
     BrowserInteraction, CurlTransport, SmokeCleaner, live_now, live_sleeper, require_env, switch_on,
 };
-use jiff::Timestamp;
 
 use crate::connector_kind::{MicrosoftConnectorKind, MicrosoftOAuthConfig};
 
@@ -121,7 +121,8 @@ async fn microsoft_write_smoke() {
         .time_zone
         .clone()
         .expect("the primary calendar has no zone");
-    let tomorrow = Timestamp::now()
+    let now = jiff::Timestamp::now();
+    let tomorrow = now
         .to_zoned(zone.as_jiff().clone())
         .tomorrow()
         .expect("tomorrow");
@@ -134,6 +135,7 @@ async fn microsoft_write_smoke() {
         .build()
         .expect("03:00 tomorrow")
         .timestamp();
+    let start = Timestamp::from_nanosecond(start.as_nanosecond()).unwrap();
     // The series below ends about day 23 (weekly, four occurrences from day 2).
     let window = DateInterval::new(
         add_seconds(start, -3600.0),

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction, AuthorizationMethod, Connection, ConnectorKind, CredentialField,
     InMemoryCredentialStore, InMemorySyncStateStore, OAuthRedirectSession, Platform,
@@ -14,7 +15,6 @@ use calendar_core::source_types::SourceError;
 use calendar_core::time::add_seconds;
 use calendar_test_support::fake_external_token_source::{FakeExternalTokenSource, TokenCall};
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::support::{calendars_json_ids, instant_sleeper, ok, status, text};

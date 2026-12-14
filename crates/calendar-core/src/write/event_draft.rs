@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::all_day::AllDay;
 use crate::model::{

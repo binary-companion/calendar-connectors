@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::{ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore};
 use calendar_core::failure::Failure;
 use calendar_core::model::{
@@ -12,7 +13,6 @@ use calendar_core::model::{
 use calendar_core::source_types::{CalendarSource, SourceError};
 use calendar_core::time::Zone;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
-use jiff::Timestamp;
 use serde_json::json;
 
 use super::support::{

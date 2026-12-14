@@ -4,10 +4,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::time::{Now, add_seconds};
-use jiff::Timestamp;
 
 struct Route {
     matching: String,

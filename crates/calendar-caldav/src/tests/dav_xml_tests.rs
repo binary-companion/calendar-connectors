@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::http::HttpResponse;
 use calendar_core::source_types::SourceError;
-use jiff::Timestamp;
 
 use crate::dav_xml::{Dav, DavProperty, DavXml};
 use crate::xml_tree::XmlTree;

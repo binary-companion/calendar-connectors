@@ -1,12 +1,12 @@
 //! Port of `MicrosoftCalendarSource+Sync.swift`: change detection by Graph's delta links.
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
 use calendar_core::shared_connector_helpers::detect_calendar_changes;
 use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 use calendar_core::time::{add_seconds, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::api_client::{ApiResult, GraphApiClient, GraphApiError, GraphError, query_item};
 use crate::dtos::{GraphIDDTO, GraphListPage};

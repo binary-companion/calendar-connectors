@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::model::{
     AccessRole, AttendeeRole, Availability, CalendarDescriptor, CalendarEvent, CalendarService,
@@ -10,7 +11,6 @@ use calendar_core::model::{
 };
 use calendar_core::time::{Zone, add_seconds};
 use calendar_test_support::all_day_conformance::AllDayConformance;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::support::{decode_event, graph_event};

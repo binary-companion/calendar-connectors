@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::diagnostic_log::{
     DiagnosticEvent, DiagnosticField, DiagnosticLevel, DiagnosticLog,
 };
@@ -10,7 +11,6 @@ use calendar_core::time::{DateInterval, Zone};
 use calendar_ical::{
     EventReadContext, EventReader, EventResource, ICalComponent, ICalParser, ICalSerializer,
 };
-use jiff::Timestamp;
 
 /// One UID's events from a feed (a master plus its overrides) as the resource the shared `EventReader` expects.
 #[derive(Clone, Debug)]

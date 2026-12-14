@@ -16,7 +16,7 @@ use jiff::tz::{Offset, TimeZone};
 use crate::failure::Outcome;
 
 /// Swift's `now: @Sendable () -> Date` parameters.
-pub type Now = Arc<dyn Fn() -> JiffTimestamp + Send + Sync>;
+pub type Now = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
 /// An instant on the UTC timeline: Swift's `Date`, as a signed epoch instant with nanosecond precision.
 ///
@@ -31,6 +31,42 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
+    /// The Unix epoch, 1970-01-01T00:00:00Z.
+    pub const UNIX_EPOCH: Timestamp = Timestamp {
+        instant: JiffTimestamp::UNIX_EPOCH,
+    };
+
+    /// The earliest instant this type can name (`-009999-01-02T01:59:59Z`).
+    pub const MIN: Timestamp = Timestamp {
+        instant: JiffTimestamp::MIN,
+    };
+
+    /// The latest instant this type can name (`9999-12-30T22:00:00.999999999Z`).
+    pub const MAX: Timestamp = Timestamp {
+        instant: JiffTimestamp::MAX,
+    };
+
+    /// The instant `second` whole seconds from the Unix epoch; `None` outside the instant range.
+    pub fn from_second(second: i64) -> Option<Timestamp> {
+        JiffTimestamp::from_second(second)
+            .ok()
+            .map(Timestamp::from_jiff)
+    }
+
+    /// The instant `millisecond` whole milliseconds from the Unix epoch; `None` outside the instant range.
+    pub fn from_millisecond(millisecond: i64) -> Option<Timestamp> {
+        JiffTimestamp::from_millisecond(millisecond)
+            .ok()
+            .map(Timestamp::from_jiff)
+    }
+
+    /// The instant `nanosecond` nanoseconds from the Unix epoch; `None` outside the instant range.
+    pub fn from_nanosecond(nanosecond: i128) -> Option<Timestamp> {
+        JiffTimestamp::from_nanosecond(nanosecond)
+            .ok()
+            .map(Timestamp::from_jiff)
+    }
+
     /// The instant `second` whole seconds and `nanosecond` fractional nanoseconds from the Unix epoch. The signs need
     /// not agree; a mixed pair is normalized like Jiff does, so `(-1, 999_999_999)` is the same instant as `(0, -1)`.
     /// `None` when the nanoseconds are outside `-999_999_999..=999_999_999` or the pair falls outside the instant
@@ -86,6 +122,11 @@ impl Timestamp {
     /// Wraps the backing library's value, for this module's own conversions.
     fn from_jiff(instant: JiffTimestamp) -> Timestamp {
         Timestamp { instant }
+    }
+
+    /// The backing library's value, for this crate's conversions. Crate-private: no public accessor names Jiff.
+    pub(crate) fn as_jiff(self) -> JiffTimestamp {
+        self.instant
     }
 }
 
@@ -249,8 +290,8 @@ impl Zone {
     }
 
     /// `secondsFromGMT(for:)`.
-    pub fn offset_seconds(&self, at: JiffTimestamp) -> i32 {
-        self.tz.to_offset(at).seconds()
+    pub fn offset_seconds(&self, at: Timestamp) -> i32 {
+        self.tz.to_offset(at.instant).seconds()
     }
 
     /// The underlying `jiff` time zone.
@@ -330,14 +371,14 @@ impl Hash for Zone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DateInterval {
     /// First instant of the interval.
-    pub start: JiffTimestamp,
+    pub start: Timestamp,
     /// Last instant of the interval; not before `start`.
-    pub end: JiffTimestamp,
+    pub end: Timestamp,
 }
 
 impl DateInterval {
     /// Stores both ends as given. Foundation traps when `end` is before `start`; callers here never rely on that.
-    pub fn new(start: JiffTimestamp, end: JiffTimestamp) -> DateInterval {
+    pub fn new(start: Timestamp, end: Timestamp) -> DateInterval {
         DateInterval { start, end }
     }
 
@@ -347,7 +388,7 @@ impl DateInterval {
     }
 
     /// `start <= t <= end`.
-    pub fn contains(&self, t: JiffTimestamp) -> bool {
+    pub fn contains(&self, t: Timestamp) -> bool {
         self.start <= t && t <= self.end
     }
 
@@ -359,26 +400,26 @@ impl DateInterval {
 
 /// `Date.addingTimeInterval`: the sum is rounded to the nearest nanosecond. A NaN leaves `t` unchanged; a result
 /// beyond the range of `Timestamp` saturates.
-pub fn add_seconds(t: JiffTimestamp, seconds: f64) -> JiffTimestamp {
+pub fn add_seconds(t: Timestamp, seconds: f64) -> Timestamp {
     if seconds.is_nan() {
         return t;
     }
     let nanos = (seconds * 1e9).round();
     if nanos >= 1e30 {
-        return JiffTimestamp::MAX;
+        return Timestamp::MAX;
     }
     if nanos <= -1e30 {
-        return JiffTimestamp::MIN;
+        return Timestamp::MIN;
     }
     let total = t.as_nanosecond().saturating_add(nanos as i128);
-    JiffTimestamp::from_nanosecond(total).unwrap_or(if total < 0 {
-        JiffTimestamp::MIN
+    Timestamp::from_nanosecond(total).unwrap_or(if total < 0 {
+        Timestamp::MIN
     } else {
-        JiffTimestamp::MAX
+        Timestamp::MAX
     })
 }
 
 /// `to.timeIntervalSince(from)`.
-pub fn seconds_between(from: JiffTimestamp, to: JiffTimestamp) -> f64 {
+pub fn seconds_between(from: Timestamp, to: Timestamp) -> f64 {
     (to.as_nanosecond() - from.as_nanosecond()) as f64 / 1e9
 }

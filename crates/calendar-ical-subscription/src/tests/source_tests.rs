@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::model::{CalendarKind, CalendarProvider, CalendarService, UidScope};
 use calendar_core::source_types::{
@@ -125,11 +126,12 @@ async fn floating_times_use_the_feeds_zone_else_the_default() {
         .unwrap()
         .remove(0);
     let at = |zone: &str| {
-        jiff::civil::date(2026, 9, 10)
+        let instant = jiff::civil::date(2026, 9, 10)
             .at(12, 0, 0, 0)
             .to_zoned(Zone::named(zone).unwrap().as_jiff().clone())
             .unwrap()
-            .timestamp()
+            .timestamp();
+        Timestamp::from_nanosecond(instant.as_nanosecond()).unwrap()
     };
     assert_eq!(event.start, at("Asia/Tokyo"));
 

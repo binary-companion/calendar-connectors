@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::support::CollectingDiagnosticLog;
 use crate::diagnostic_log::{

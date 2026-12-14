@@ -5,8 +5,8 @@
 //! `Sources/VectorExporter/main.swift` in a scratch checkout of the last dual-language commit (docs/history/rust-port/README.md; the Swift package is gone from `v2`), build with `-Xswiftc -enable-testing`, run it with an output
 //! path); the cases here are a fixed sample of its output. Strings are arrays of Unicode scalar values.
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use serde_json::Value;
 
 use super::assert_no_failures;

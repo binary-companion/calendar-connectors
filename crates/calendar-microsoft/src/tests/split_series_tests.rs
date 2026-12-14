@@ -1,5 +1,6 @@
 //! Port of `SplitSeriesTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::http::HttpResponse;
 use calendar_core::time::add_seconds;
@@ -8,7 +9,6 @@ use calendar_core::write::types::{
     EventField, EventRef, NotifyPolicy, RecurrenceScope, WriteError,
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::support::{

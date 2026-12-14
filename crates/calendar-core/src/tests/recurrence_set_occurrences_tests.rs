@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::support::zone;
 use crate::all_day::{AllDay, CalendarDate};

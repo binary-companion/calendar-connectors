@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::civil;
 use calendar_core::time::Zone;
 use calendar_core::windows_time_zones::WindowsTimeZones;
-use jiff::Timestamp;
 
 use crate::component::ICalComponent;
 use crate::content_line::is_whitespace;

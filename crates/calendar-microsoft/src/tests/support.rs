@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     Connection, CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, SyncStateStore,
@@ -14,7 +15,6 @@ use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::api_client::GraphApiClient;

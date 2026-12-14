@@ -9,7 +9,7 @@ use calendar_core::model::{
 };
 use calendar_core::recurrence::rule::Frequency;
 use calendar_core::source_types::{ProvidedField, SourceCapabilities};
-use calendar_core::time::DateInterval;
+use calendar_core::time::{DateInterval, Timestamp};
 use calendar_test_support::all_day_conformance::AllDayConformance;
 use calendar_test_support::provided_fields_conformance::ProvidedFieldsConformance;
 
@@ -20,7 +20,7 @@ fn september() -> DateInterval {
     DateInterval::new(la_time!(2026, 9, 1, 0), la_time!(2026, 10, 1, 0))
 }
 
-fn occurrence(series_id: &str, original_start: jiff::Timestamp) -> Option<SeriesInfo> {
+fn occurrence(series_id: &str, original_start: Timestamp) -> Option<SeriesInfo> {
     Some(SeriesInfo::Occurrence {
         series_id: series_id.to_string(),
         original_start: Some(original_start),

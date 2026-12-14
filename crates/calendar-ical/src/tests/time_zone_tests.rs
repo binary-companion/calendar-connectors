@@ -1,9 +1,9 @@
 //! Port of `TimeZoneTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use super::fixtures::at;
 use crate::component::{ICalComponent, ICalProperty};

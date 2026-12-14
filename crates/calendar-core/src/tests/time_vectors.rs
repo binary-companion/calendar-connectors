@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::{assert_no_failures, vector_cases};
 use crate::civil::{self, Unit};

@@ -5,6 +5,7 @@
 //! two writes leaves the server as the last completed request left it. A cancellation that arrives as an error
 //! (`Failure::Cancelled` from the transport) is handled like any other unclear failure, as in Swift.
 
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::CalendarEvent;
 use calendar_core::source_types::SourceError;
@@ -15,7 +16,6 @@ use calendar_core::write::types::{EventField, EventRef, WriteError};
 use calendar_ical::{
     EventReader, EventResource, EventWriter, ICalComponent, ICalProperty, SeriesEditor,
 };
-use jiff::Timestamp;
 
 use crate::source::CalDavCalendarSource;
 use crate::source_write::{FetchedResource, PutOutcome, invalid};

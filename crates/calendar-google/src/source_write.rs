@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::{CalendarDescriptor, CalendarEvent, ResponseStatus, SeriesInfo};
 use calendar_core::shared_connector_helpers::decode_response;
@@ -23,7 +24,6 @@ use calendar_core::write::types::{
     EventField, EventRef, NotifyPolicy, RecurrenceScope, WriteError, WriteValidation,
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
-use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 

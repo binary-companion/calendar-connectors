@@ -11,6 +11,7 @@ use calendar_core::connection::{AuthorizationMethod, ConnectorRegistry, Platform
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{Now, Sleeper};
 use calendar_google::{GoogleConnectorKind, GoogleOAuthConfig};
 
@@ -28,7 +29,9 @@ impl HttpTransport for OfflineTransport {
 pub fn main() {
     // The OAuth client id and secret come from the host's own configuration, never from this library.
     let config = GoogleOAuthConfig::new("client-id.example", "client-secret.example");
-    let now: Now = Arc::new(jiff::Timestamp::now);
+    let now: Now = Arc::new(|| {
+        Timestamp::from_system_time(std::time::SystemTime::now()).unwrap_or(Timestamp::UNIX_EPOCH)
+    });
     let sleep: Sleeper = Arc::new(|seconds| {
         Box::pin(async move {
             tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;

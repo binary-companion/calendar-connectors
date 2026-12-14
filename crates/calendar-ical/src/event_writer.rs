@@ -2,13 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::model::{Availability, Visibility};
 use calendar_core::time::Zone;
 use calendar_core::write::event_draft::{EventDraft, EventTiming};
 use calendar_core::write::event_patch::{EventPatch, FieldUpdate};
 use calendar_core::write::types::{EventField, WriteError};
-use jiff::Timestamp;
 
 use crate::alarm_mapper::AlarmMapper;
 use crate::attendee_mapper::AttendeeMapper;

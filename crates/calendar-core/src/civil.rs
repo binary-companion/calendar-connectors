@@ -1,7 +1,7 @@
 //! Gregorian calendar arithmetic that matches Foundation's `Calendar(identifier: .gregorian)` with a time zone
 //! (conventions section 4). Pinned by `vectors/zones/*`.
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::time::Zone;
 
@@ -26,7 +26,7 @@ pub struct Components {
 
 /// The calendar fields of `t` as seen in `zone`.
 pub fn components(t: Timestamp, zone: &Zone) -> Components {
-    let dt = zone.as_jiff().to_datetime(t);
+    let dt = zone.as_jiff().to_datetime(t.as_jiff());
     Components {
         year: i64::from(dt.year()),
         month: i64::from(dt.month()),
@@ -71,7 +71,7 @@ pub fn date_from(
     let noon = day_number * 86_400 + 43_200;
 
     let offset_at = |seconds: i128| -> Option<i128> {
-        let ts = Timestamp::from_second(i64::try_from(seconds).ok()?).ok()?;
+        let ts = Timestamp::from_second(i64::try_from(seconds).ok()?)?;
         Some(i128::from(zone.offset_seconds(ts)))
     };
     let before = offset_at(noon - 86_400)?;
@@ -86,7 +86,7 @@ pub fn date_from(
         (false, true) => late,
         (false, false) => early, // a skipped time, moved forward by the gap
     };
-    Timestamp::from_second(i64::try_from(chosen).ok()?).ok()
+    Timestamp::from_second(i64::try_from(chosen).ok()?)
 }
 
 /// Days from 1970-01-01 to the first of `month` (1 to 12) of `year`, proleptic Gregorian.
@@ -136,7 +136,7 @@ pub fn add(unit: Unit, n: i64, to: Timestamp, zone: &Zone) -> Option<Timestamp> 
                 .checked_mul(per_unit)?
                 .checked_mul(1_000_000_000)?,
         )?;
-        Timestamp::from_nanosecond(total).ok()
+        Timestamp::from_nanosecond(total)
     };
     match unit {
         Unit::Second => elapsed(1),
@@ -161,7 +161,7 @@ pub fn add(unit: Unit, n: i64, to: Timestamp, zone: &Zone) -> Option<Timestamp> 
                 }
             };
             let whole = date_from(year, month, day, c.hour, c.minute, c.second, zone)?;
-            Timestamp::from_nanosecond(whole.as_nanosecond().checked_add(sub_nanos)?).ok()
+            Timestamp::from_nanosecond(whole.as_nanosecond().checked_add(sub_nanos)?)
         }
     }
 }

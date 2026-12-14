@@ -3,8 +3,8 @@
 //! or a refresh token for such an account; it only asks the host for short-lived access tokens.
 //! Port of `ExternalTokens.swift`.
 
+use crate::Timestamp;
 use async_trait::async_trait;
-use jiff::Timestamp;
 
 use crate::connection::ConnectionId;
 use crate::failure::Outcome;

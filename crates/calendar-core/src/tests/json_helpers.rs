@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::json::{f64_swift, millis_since_1970, swift_reference_date};
@@ -77,7 +77,7 @@ struct Millis {
 fn swift_reference_date_reads_seconds_since_2001() {
     let r: Ref = serde_json::from_str("{\"at\":821692200}").unwrap();
     // 821692200 + 978307200 = 1799999400 Unix seconds. (The plan text says 06:30:00Z; the arithmetic gives 07:50:00Z.)
-    assert_eq!(r.at, "2027-01-15T07:50:00Z".parse::<Timestamp>().unwrap());
+    assert_eq!(r.at, Timestamp::parse("2027-01-15T07:50:00Z").unwrap());
     assert_eq!(r.maybe, None);
     let json = serde_json::to_string(&r).unwrap();
     assert_eq!(json, "{\"at\":821692200}");
@@ -86,10 +86,10 @@ fn swift_reference_date_reads_seconds_since_2001() {
 #[test]
 fn swift_reference_date_fractional_and_reference_instant() {
     let r: Ref = serde_json::from_str("{\"at\":0.5,\"maybe\":-1}").unwrap();
-    assert_eq!(r.at, "2001-01-01T00:00:00.5Z".parse::<Timestamp>().unwrap());
+    assert_eq!(r.at, Timestamp::parse("2001-01-01T00:00:00.5Z").unwrap());
     assert_eq!(
         r.maybe,
-        Some("2000-12-31T23:59:59Z".parse::<Timestamp>().unwrap())
+        Some(Timestamp::parse("2000-12-31T23:59:59Z").unwrap())
     );
     assert_eq!(
         serde_json::to_string(&r).unwrap(),
@@ -98,7 +98,7 @@ fn swift_reference_date_fractional_and_reference_instant() {
     let nulled: Ref = serde_json::from_str("{\"at\":3,\"maybe\":null}").unwrap();
     assert_eq!(nulled.maybe, None);
     // Fractional seconds survive a round trip to the millisecond.
-    let t = "2026-11-10T12:34:56.789Z".parse::<Timestamp>().unwrap();
+    let t = Timestamp::parse("2026-11-10T12:34:56.789Z").unwrap();
     let json = serde_json::to_string(&Ref { at: t, maybe: None }).unwrap();
     let back: Ref = serde_json::from_str(&json).unwrap();
     let drift = (back.at.as_nanosecond() - t.as_nanosecond()).abs();
@@ -114,7 +114,7 @@ fn swift_reference_date_fractional_and_reference_instant() {
 #[test]
 fn millis_since_1970_reads_and_writes_integers() {
     let m: Millis = serde_json::from_str("{\"at\":1799999400000,\"maybe\":1}").unwrap();
-    assert_eq!(m.at, "2027-01-15T07:50:00Z".parse::<Timestamp>().unwrap());
+    assert_eq!(m.at, Timestamp::parse("2027-01-15T07:50:00Z").unwrap());
     assert_eq!(m.maybe, Some(Timestamp::from_millisecond(1).unwrap()));
     assert_eq!(
         serde_json::to_string(&m).unwrap(),

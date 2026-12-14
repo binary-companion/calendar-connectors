@@ -2,9 +2,9 @@
 //! `knownTimeZoneIdentifiers`, `nextDaylightSavingTimeTransition(after:)`, `isDaylightSavingTime(for:)` and
 //! `abbreviation(for:)`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil;
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 
 use crate::zone_data::{ABBREVIATIONS, KNOWN_IDENTIFIERS};
 
@@ -23,13 +23,20 @@ const SEARCH_LIMIT: usize = 10_000;
 /// moved its standard time, such as Europe/Moscow in 2011, counts as well); a change of the abbreviation or the
 /// daylight flag alone is not one.
 pub(crate) fn next_transition(zone: &Zone, after: Timestamp) -> Option<Timestamp> {
+    let after = jiff_instant(after);
     for transition in zone.as_jiff().following(after).take(SEARCH_LIMIT) {
-        let at = transition.timestamp();
+        let at = Timestamp::from_nanosecond(transition.timestamp().as_nanosecond())?;
         if transition.offset().seconds() != zone.offset_seconds(add_seconds(at, -1.0)) {
             return Some(at);
         }
     }
     None
+}
+
+/// The zone database's view of an instant. `calendar_core::Timestamp` names no Jiff type in its public API, so the
+/// two places here that ask the database a question build their own value from the instant's nanoseconds.
+fn jiff_instant(at: Timestamp) -> jiff::Timestamp {
+    jiff::Timestamp::from_nanosecond(at.as_nanosecond()).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
 /// The zones whose current rules the main tzdata format writes with "negative" daylight time (standard time in summer,
@@ -48,7 +55,10 @@ pub(crate) fn is_daylight_saving(zone: &Zone, at: Timestamp) -> bool {
     if NEGATIVE_DST_ZONES.contains(&zone.identifier()) {
         return zone.offset_seconds(at) > 0;
     }
-    zone.as_jiff().to_offset_info(at).dst().is_dst()
+    zone.as_jiff()
+        .to_offset_info(jiff_instant(at))
+        .dst()
+        .is_dst()
 }
 
 /// `abbreviation(for:)` as Foundation answers it for the `en_US` locale: the common North American names where

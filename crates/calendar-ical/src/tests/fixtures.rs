@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::civil;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use crate::event_reader::EventReadContext;
 use crate::event_resource::EventResource;

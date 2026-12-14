@@ -1,10 +1,10 @@
 //! Port of `SeriesEditor.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::recurrence::rule::RuleEnd;
 use calendar_core::time::{DateInterval, Zone, add_seconds, seconds_between};
 use calendar_core::write::types::{EventField, WriteError};
-use jiff::Timestamp;
 
 use crate::component::{ICalComponent, ICalParameter, ICalProperty};
 use crate::event_reader::EventReader;

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::diagnostic_log::{
     DiagnosticField, DiagnosticLevel, DiagnosticLog, NullDiagnosticLog,
 };
@@ -11,7 +12,6 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{Now, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 /// What a server said about a version of the feed, sent back on the next request so an unchanged feed costs no body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

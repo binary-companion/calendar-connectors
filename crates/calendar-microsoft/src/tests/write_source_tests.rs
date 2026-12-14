@@ -1,5 +1,6 @@
 //! Port of `WriteSourceTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::http::{HttpRequest, HttpResponse};
 use calendar_core::model::{AttendeeRole, CalendarDescriptor, CalendarService, ResponseStatus};
@@ -10,7 +11,6 @@ use calendar_core::write::types::{
     EventField, EventRef, NotifyPolicy, RecurrenceScope, WriteError,
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
-use jiff::Timestamp;
 use serde_json::json;
 
 use super::support::{

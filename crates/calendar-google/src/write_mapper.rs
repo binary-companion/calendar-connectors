@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::{Availability, Reminder, ReminderType, ResponseStatus, Visibility};
@@ -14,7 +15,6 @@ use calendar_core::write::event_patch::{AttendeeChanges, EventPatch, FieldUpdate
 use calendar_core::write::types::{
     ConferenceChange, ConferenceRequest, EventField, NotifyPolicy, WriteError,
 };
-use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::event_mapper::GoogleEventMapper;

@@ -1,8 +1,8 @@
 //! Port of `VTimeZoneWriter.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil;
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 
 use crate::component::{ICalComponent, ICalProperty};
 use crate::ical_values::ICalValues;

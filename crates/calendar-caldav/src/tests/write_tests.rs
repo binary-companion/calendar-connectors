@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
@@ -22,7 +23,6 @@ use calendar_core::write::writable_source::WritableCalendarSource;
 use calendar_ical::EventResource;
 use calendar_test_support::hand_patch;
 use calendar_test_support::writable_source_conformance::WritableSourceConformance;
-use jiff::Timestamp;
 
 use super::support::{
     CalDavHarness, FakeCalDavServer, pacific, pt, september, single_ics, single_ics_with,

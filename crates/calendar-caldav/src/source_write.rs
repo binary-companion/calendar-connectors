@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::{CalendarEvent, ResponseStatus};
@@ -21,7 +22,6 @@ use calendar_ical::{
     AlarmMapper, AttendeeMapper, EventReader, EventResource, EventTimingInfo, EventWriter,
     ICalComponent, ICalError, SeriesEditor,
 };
-use jiff::Timestamp;
 
 use crate::dav_url::DavUrl;
 use crate::dav_xml::DavXml;

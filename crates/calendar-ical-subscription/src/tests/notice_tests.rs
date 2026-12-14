@@ -6,6 +6,7 @@ use std::sync::Arc;
 use calendar_core::source_types::{
     CalendarSource, PollingCalendarSource, SourceNotice, SourceNoticeKind,
 };
+use calendar_core::time::Timestamp;
 use calendar_test_support::collecting_diagnostic_log::CollectingDiagnosticLog;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
 
@@ -150,7 +151,7 @@ async fn a_made_up_uid_is_never_logged() {
         feed(&[nameless]).as_bytes(),
         None,
         &parser_log,
-        jiff::Timestamp::UNIX_EPOCH,
+        Timestamp::UNIX_EPOCH,
         true,
     )
     .unwrap();

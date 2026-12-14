@@ -10,7 +10,7 @@ use calendar_core::connection::{
     Connection, ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore,
 };
 use calendar_core::model::{CalendarDescriptor, CalendarPermissions, CalendarService};
-use calendar_core::time::Zone;
+use calendar_core::time::{Timestamp, Zone};
 use calendar_core::url_string::UrlString;
 
 use super::support::{FakeCalDavServer, harness_default_zone};
@@ -73,7 +73,7 @@ fn the_caldav_accounts_of_107_still_open() {
     let store = Arc::new(InMemoryCredentialStore::new());
     let icloud_kind = ICloudConnectorKind::new(
         Arc::new(FakeCalDavServer::new()),
-        Arc::new(|| jiff::Timestamp::UNIX_EPOCH),
+        Arc::new(|| Timestamp::UNIX_EPOCH),
         super::support::instant_sleeper(),
         harness_default_zone(),
     );
@@ -86,7 +86,7 @@ fn the_caldav_accounts_of_107_still_open() {
     );
     let caldav_kind = CalDavConnectorKind::new(
         Arc::new(FakeCalDavServer::new()),
-        Arc::new(|| jiff::Timestamp::UNIX_EPOCH),
+        Arc::new(|| Timestamp::UNIX_EPOCH),
         super::support::instant_sleeper(),
         harness_default_zone(),
     );

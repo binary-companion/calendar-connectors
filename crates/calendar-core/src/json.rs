@@ -1,7 +1,8 @@
 //! JSON helpers for the three families of conventions section 6.
 
-use jiff::Timestamp;
 use serde::Serializer;
+
+use crate::Timestamp;
 
 /// Integral values below this magnitude are written as integers.
 const INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
@@ -44,8 +45,9 @@ macro_rules! date_module {
     ($(#[$meta:meta])* $name:ident, $to_f64:expr, $from_f64:expr) => {
         $(#[$meta])*
         pub mod $name {
-            use jiff::Timestamp;
             use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+            use crate::Timestamp;
 
             /// The JSON number for `t`.
             pub fn to_number(t: &Timestamp) -> f64 {
@@ -75,8 +77,9 @@ macro_rules! date_module {
             /// The same for `Option<Timestamp>`: `null` and a missing field are `None`; `None` is omitted when the field
             /// also has `skip_serializing_if = "Option::is_none"`, and written as `null` otherwise.
             pub mod option {
-                use jiff::Timestamp;
                 use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+                use crate::Timestamp;
 
                 /// Writes `Some(t)` as a JSON number and `None` as `null`.
                 pub fn serialize<S: Serializer>(t: &Option<Timestamp>, serializer: S) -> Result<S::Ok, S::Error> {

@@ -1,7 +1,7 @@
 //! Port of `RetentionWindow.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::time::{DateInterval, add_seconds};
-use jiff::Timestamp;
 
 /// How far from now a feed's events are kept. A UID group (one event, or a recurring series with its overrides) with no
 /// occurrence overlapping `[now - days_back, now + days_ahead]` is dropped when the feed is read, and edits to it are not

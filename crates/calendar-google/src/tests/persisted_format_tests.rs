@@ -7,6 +7,7 @@ use std::sync::Arc;
 use calendar_core::connection::{
     Connection, ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore,
 };
+use calendar_core::time::Timestamp;
 use calendar_test_support::fake_transport::FakeTransport;
 
 use super::support::instant_sleeper;
@@ -28,7 +29,7 @@ fn the_google_connection_of_107_still_opens() {
         .into_iter()
         .find(|c| c.kind_id == GoogleConnectorKind::KIND_ID)
         .unwrap();
-    let now: calendar_core::time::Now = Arc::new(|| jiff::Timestamp::UNIX_EPOCH);
+    let now: calendar_core::time::Now = Arc::new(|| Timestamp::UNIX_EPOCH);
     let kind = GoogleConnectorKind::new(
         GoogleOAuthConfig::new("client", "client-secret"),
         Arc::new(FakeTransport::new()),

@@ -99,7 +99,7 @@ The provider crates export the kind and the source and keep everything else priv
    `WritableCalendarSource`, with an `EventDraft` or `EventPatch`, a `RecurrenceScope` and a `NotifyPolicy`. A write
    returns the event in the provider's resulting form.
 
-Time is always explicit: instants are `jiff::Timestamp`, zones are `calendar_core::Zone` (a name such as
+Time is always explicit: instants are `calendar_core::Timestamp`, zones are `calendar_core::Zone` (a name such as
 `Europe/Berlin`, or a fixed offset), and all-day events use the canonical form (midnight of the first day in the
 event's zone to midnight after the last day, end exclusive). The library never asks the host for "now"; you pass a
 `Now` closure when you build a kind.
@@ -129,6 +129,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction, ConnectorRegistry, CredentialField, InMemoryCredentialStore,
     InMemorySyncStateStore, OAuthRedirectSession,
@@ -138,7 +139,6 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{DateInterval, Now, Sleeper, Zone};
 use calendar_ical_subscription::ICalSubscriptionKind;
-use jiff::Timestamp;
 
 const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Docs//EN\r\n\
     X-WR-CALNAME:Example meetups\r\nBEGIN:VEVENT\r\nUID:docs-1@example.test\r\nDTSTAMP:20260901T000000Z\r\n\
@@ -194,7 +194,7 @@ impl AuthorizationInteraction for ScriptedSignIn {
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Outcome<()> {
     // The library reads no clock and sleeps only through what the host passes.
-    let now: Now = Arc::new(|| "2026-09-01T12:00:00Z".parse().expect("a valid instant"));
+    let now: Now = Arc::new(|| Timestamp::parse("2026-09-01T12:00:00Z").expect("a valid instant"));
     let sleep: Sleeper = Arc::new(|_seconds| Box::pin(async { Ok(()) }));
     let kind = ICalSubscriptionKind::new(Arc::new(FixedTransport), now, sleep, Zone::utc());
 
@@ -226,12 +226,8 @@ pub async fn main() -> Outcome<()> {
         Arc::new(InMemorySyncStateStore::new()),
     )?;
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
-        "2026-10-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-10-01T00:00:00Z").expect("a valid instant"),
     );
     let events = source.events_in(window).await?;
     assert_eq!(events.len(), 1);
@@ -270,8 +266,8 @@ periods before the window.
 
 use calendar_core::recurrence::rule::RecurrenceRule;
 use calendar_core::recurrence::set::RecurrenceSet;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{DateInterval, Zone};
-use jiff::Timestamp;
 
 /// Runs the example (public so that the crate's test can call it).
 pub fn main() {
@@ -281,10 +277,10 @@ pub fn main() {
     let set = RecurrenceSet::new(vec![rule]);
 
     // The series starts on Tuesday 2026-09-01 09:00 Berlin time (07:00 UTC) and each occurrence lasts an hour.
-    let anchor: Timestamp = "2026-09-01T07:00:00Z".parse().expect("a valid instant");
+    let anchor = Timestamp::parse("2026-09-01T07:00:00Z").expect("a valid instant");
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z".parse().expect("a valid instant"),
-        "2026-09-30T00:00:00Z".parse().expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-09-30T00:00:00Z").expect("a valid instant"),
     );
 
     let expansion = set.occurrences(
@@ -359,6 +355,7 @@ use calendar_core::connection::{AuthorizationMethod, ConnectorRegistry, Platform
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{Now, Sleeper};
 use calendar_google::{GoogleConnectorKind, GoogleOAuthConfig};
 
@@ -376,7 +373,9 @@ impl HttpTransport for OfflineTransport {
 pub fn main() {
     // The OAuth client id and secret come from the host's own configuration, never from this library.
     let config = GoogleOAuthConfig::new("client-id.example", "client-secret.example");
-    let now: Now = Arc::new(jiff::Timestamp::now);
+    let now: Now = Arc::new(|| {
+        Timestamp::from_system_time(std::time::SystemTime::now()).unwrap_or(Timestamp::UNIX_EPOCH)
+    });
     let sleep: Sleeper = Arc::new(|seconds| {
         Box::pin(async move {
             tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
@@ -467,9 +466,9 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 - **Names.** Rust style: `makeSource` is `make_source`, `ConnectionID` is `ConnectionId`.
 - **Removed seams.** There is no `SHA256Hashing` (the `sha2` crate is used and a golden vector pins the result) and
   no `URLSessionTransport`: the host owns HTTP.
-- **No non-finite times.** `jiff::Timestamp` cannot be NaN or infinite, so `EventTiming::validate` has no finiteness
+- **No non-finite times.** `Timestamp` cannot be NaN or infinite, so `EventTiming::validate` has no finiteness
   check; its other rules are unchanged.
-- **Latest instant.** `jiff::Timestamp` ends on 9999-12-30T22:00:00Z; an event in the last two hours of year 9999
+- **Latest instant.** `Timestamp` ends on 9999-12-30T22:00:00Z; an event in the last two hours of year 9999
   is not representable (the Google mapper drops it).
 - **Time zones.** Zones are `jiff` zones; the zone chosen for a `VTIMEZONE` uses a captured Foundation identifier
   list, so the choice is the same on every platform.

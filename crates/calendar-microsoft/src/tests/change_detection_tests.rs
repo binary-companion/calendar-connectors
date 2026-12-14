@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::{InMemorySyncStateStore, SyncStateStore};
 use calendar_core::http::HttpResponse;
 use calendar_core::source_types::{CalendarChange, PollingCalendarSource};
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::support::{SourceHarness, calendars_json_ids, graph_error, graph_event, ok};

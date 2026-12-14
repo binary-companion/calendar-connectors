@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::model::CalendarEvent;
@@ -16,7 +17,6 @@ use calendar_core::write::types::{
 use calendar_core::write::writable_source::WritableCalendarSource;
 use calendar_ical::EventResource;
 use calendar_test_support::hand_patch;
-use jiff::Timestamp;
 
 use super::support::{
     CalDavHarness, FakeCalDavServer, pacific, pt, september, single_ics_with, weekly_ics,

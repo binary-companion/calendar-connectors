@@ -1,7 +1,7 @@
 //! Port of `EventResource.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use crate::component::ICalComponent;
 use crate::content_line::{ICalError, ICalParser, ICalSerializer};

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::raw_enum::raw_enum;
 use crate::time::{Zone, add_seconds};

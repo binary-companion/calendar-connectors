@@ -5,13 +5,13 @@
 use std::fmt::Debug;
 
 use calendar_core::Failure;
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::write::types::WriteError;
-use jiff::Timestamp;
 
 /// `ISO8601DateFormatter().date(from:)` for the Z-suffixed form the Swift tests use.
 pub(super) fn iso(text: &str) -> Timestamp {
-    text.parse().unwrap()
+    Timestamp::parse(text).unwrap()
 }
 
 /// `Date(timeIntervalSince1970:)` for whole seconds.

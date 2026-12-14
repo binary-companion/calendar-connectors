@@ -27,6 +27,7 @@ mod recurrence_vectors;
 mod rule_expander_tests;
 mod shared_connector_helpers_tests;
 mod support;
+mod time_api_tests;
 mod time_vectors;
 mod timestamp_tests;
 mod url_accessor_tests;

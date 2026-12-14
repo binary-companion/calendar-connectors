@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::HttpResponse;
 use calendar_core::source_types::SourceError;
 use calendar_ical::ICalValues;
-use jiff::Timestamp;
 
 use crate::xml_tree::XmlTree;
 
