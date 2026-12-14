@@ -374,7 +374,8 @@ pub fn main() {
     // The OAuth client id and secret come from the host's own configuration, never from this library.
     let config = GoogleOAuthConfig::new("client-id.example", "client-secret.example");
     let now: Now = Arc::new(|| {
-        Timestamp::from_system_time(std::time::SystemTime::now()).unwrap_or(Timestamp::UNIX_EPOCH)
+        Timestamp::from_system_time(std::time::SystemTime::now())
+            .expect("the system clock is inside the instant range")
     });
     let sleep: Sleeper = Arc::new(|seconds| {
         Box::pin(async move {

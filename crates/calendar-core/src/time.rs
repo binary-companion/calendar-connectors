@@ -6,7 +6,7 @@ use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -101,8 +101,24 @@ impl Timestamp {
     /// A `SystemTime` naming this instant. `None` when the host's `SystemTime` cannot hold it: the instant is outside
     /// its range, or its resolution (100 ns on Windows, 1 ns on Unix) cannot name this instant exactly. It is never
     /// rounded to a coarser instant.
+    ///
+    /// The `SystemTime` is built with checked `UNIX_EPOCH` arithmetic from this instant's signed nanosecond count,
+    /// never by delegating the conversion, so an instant the host clock cannot name is refused rather than panicking.
+    /// A Windows `SystemTime` counts 100 ns ticks from 1601, so anything before then (and anything off its 100 ns
+    /// grid) is `None` there; a Unix `SystemTime` is signed seconds and names the whole instant range at 1 ns.
     pub fn as_system_time(&self) -> Option<SystemTime> {
-        let system = SystemTime::from(self.instant);
+        let nanos = self.as_nanosecond();
+        let magnitude = nanos.unsigned_abs();
+        let seconds = u64::try_from(magnitude / 1_000_000_000).ok()?;
+        let subsec = u32::try_from(magnitude % 1_000_000_000).ok()?;
+        let duration = Duration::new(seconds, subsec);
+        let system = if nanos < 0 {
+            SystemTime::UNIX_EPOCH.checked_sub(duration)?
+        } else {
+            SystemTime::UNIX_EPOCH.checked_add(duration)?
+        };
+        // Refuse an instant the host clock rounded to a coarser tick (Windows resolves to 100 ns) instead of handing
+        // back a different instant.
         (JiffTimestamp::try_from(system).ok()? == self.instant).then_some(system)
     }
 
@@ -117,6 +133,23 @@ impl Timestamp {
     /// for text that is not one.
     pub fn parse(text: &str) -> Option<Timestamp> {
         text.parse::<JiffTimestamp>().ok().map(Timestamp::from_jiff)
+    }
+
+    /// The instant `seconds` seconds from this one, rounded to the nearest nanosecond, or [`InstantOutOfRange`] when the
+    /// result leaves the range of `Timestamp`. [`add_seconds`] is the same arithmetic with the overflow saturating at
+    /// [`Timestamp::MIN`] or [`Timestamp::MAX`] instead; this is the checked form for a caller that must not silently
+    /// land on a bound.
+    ///
+    /// A NaN leaves the instant unchanged, as [`add_seconds`] does.
+    pub fn checked_add_seconds(self, seconds: f64) -> Result<Timestamp, InstantOutOfRange> {
+        if seconds.is_nan() {
+            return Ok(self);
+        }
+        // `round` saturates an out-of-range `f64` to a huge magnitude, and the cast to `i128` saturates too, so the
+        // sum below cannot overflow and an infinity is simply past the bound.
+        let nanos = (seconds * 1e9).round() as i128;
+        let total = self.as_nanosecond().saturating_add(nanos);
+        Timestamp::from_nanosecond(total).ok_or_else(|| InstantOutOfRange::new(self, seconds))
     }
 
     /// Wraps the backing library's value, for this module's own conversions.
@@ -155,6 +188,53 @@ impl Hash for Timestamp {
         self.instant.hash(state);
     }
 }
+
+/// [`Timestamp::checked_add_seconds`] could not add `seconds` to an instant without leaving the range of
+/// [`Timestamp`]. Carries the operands so a host can report them; names no backing-library type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstantOutOfRange {
+    instant: Timestamp,
+    seconds: f64,
+    below_min: bool,
+}
+
+impl InstantOutOfRange {
+    /// The error for moving `instant` by `seconds` past an instant bound.
+    pub fn new(instant: Timestamp, seconds: f64) -> InstantOutOfRange {
+        // A saturating add keeps the comparison well defined even for an infinity, whose cast to `i128` saturates.
+        let nanos = (seconds * 1e9).round() as i128;
+        let below_min =
+            instant.as_nanosecond().saturating_add(nanos) < Timestamp::MIN.as_nanosecond();
+        InstantOutOfRange {
+            instant,
+            seconds,
+            below_min,
+        }
+    }
+
+    /// The instant the move started from.
+    pub fn instant(&self) -> Timestamp {
+        self.instant
+    }
+
+    /// The number of seconds that was added.
+    pub fn seconds(&self) -> f64 {
+        self.seconds
+    }
+
+    /// True when the result left the range below [`Timestamp::MIN`]; false when it left it above [`Timestamp::MAX`].
+    pub fn below_min(&self) -> bool {
+        self.below_min
+    }
+}
+
+impl fmt::Display for InstantOutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the instant leaves the range of Timestamp")
+    }
+}
+
+impl std::error::Error for InstantOutOfRange {}
 
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -401,18 +481,7 @@ impl DateInterval {
 /// `Date.addingTimeInterval`: the sum is rounded to the nearest nanosecond. A NaN leaves `t` unchanged; a result
 /// beyond the range of `Timestamp` saturates.
 pub fn add_seconds(t: Timestamp, seconds: f64) -> Timestamp {
-    if seconds.is_nan() {
-        return t;
-    }
-    let nanos = (seconds * 1e9).round();
-    if nanos >= 1e30 {
-        return Timestamp::MAX;
-    }
-    if nanos <= -1e30 {
-        return Timestamp::MIN;
-    }
-    let total = t.as_nanosecond().saturating_add(nanos as i128);
-    Timestamp::from_nanosecond(total).unwrap_or(if total < 0 {
+    t.checked_add_seconds(seconds).unwrap_or(if seconds < 0.0 {
         Timestamp::MIN
     } else {
         Timestamp::MAX

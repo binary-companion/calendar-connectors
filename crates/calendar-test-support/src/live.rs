@@ -44,7 +44,8 @@ pub fn require_env(name: &str) -> String {
 /// The wall clock, for a connector kind.
 pub fn live_now() -> Now {
     Arc::new(|| {
-        Timestamp::from_system_time(std::time::SystemTime::now()).unwrap_or(Timestamp::UNIX_EPOCH)
+        Timestamp::from_system_time(std::time::SystemTime::now())
+            .expect("the system clock is inside the instant range")
     })
 }
 

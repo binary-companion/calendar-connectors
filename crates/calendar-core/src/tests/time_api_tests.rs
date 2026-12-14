@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
-use crate::time::{DateInterval, Now, Zone, add_seconds, seconds_between};
+use crate::time::{DateInterval, InstantOutOfRange, Now, Zone, add_seconds, seconds_between};
 
 fn t(second: i64, nanosecond: i32) -> Timestamp {
     Timestamp::from_parts(second, nanosecond).unwrap()
@@ -213,17 +213,6 @@ fn encoded_form_is_unchanged_from_the_parent_commit() {
         };
         let text = serde_json::to_string(&wire).unwrap();
         assert_eq!(text, expected, "encoded form changed for {value}");
-        // The number modules go through `f64`, so a nanosecond value `f64` cannot hold exactly may decode to a
-        // neighbouring instant, and a bound written as an out-of-range `swift_reference_date` number is refused on
-        // the way back in while the RFC 3339 field stays exact. Both are unchanged behaviour; the bytes above are
-        // what is pinned.
-        match serde_json::from_str::<Wire>(&text) {
-            Ok(decoded) => assert_eq!(decoded.plain, value, "RFC 3339 field changed for {value}"),
-            Err(_) => assert!(
-                value == Timestamp::MIN || value == Timestamp::MAX,
-                "a finite in-range value stopped decoding: {value}"
-            ),
-        }
     }
 
     // An absent optional is omitted, not written as `null`.
@@ -237,4 +226,198 @@ fn encoded_form_is_unchanged_from_the_parent_commit() {
         serde_json::to_string(&none).unwrap(),
         r#"{"swift":821692200,"millis":1799999400000,"plain":"2027-01-15T07:50:00Z"}"#
     );
+}
+
+/// Decoding those six baseline vectors lands on the same instants it did at `06f13c1`, drift and refusals included.
+/// The number modules go through `f64`, so a nanosecond value `f64` cannot hold exactly decodes to a neighbour: the
+/// Swift-reference seconds lose precision differently from epoch milliseconds, one nanosecond before the epoch
+/// rounds up onto the epoch in the seconds field, and both bounds are refused on the way in. Those are legacy f64
+/// effects, pinned here rather than repaired, so a later change to the numbers shows up as a diff.
+#[test]
+fn numeric_decode_matches_the_baseline_commit_exactly() {
+    let exact = instant("2027-01-15T07:50:00Z");
+    let fractional = instant("2027-01-15T07:50:00.123456789Z");
+    let before_epoch = instant("1969-12-31T23:59:59.999999999Z");
+
+    // The two vectors that decode cleanly, with their exact per-field drift in nanoseconds.
+    for (value, swift_drift, millis_drift) in [
+        (exact, 0, 0),
+        (fractional, 107, -21),
+        (Timestamp::UNIX_EPOCH, 0, 0),
+        // One nanosecond before the epoch: the seconds field rounds up onto the epoch, the millisecond field is exact.
+        (before_epoch, 1, 0),
+    ] {
+        let wire = Wire {
+            swift: value,
+            millis: value,
+            optional: Some(value),
+            plain: value,
+        };
+        let text = serde_json::to_string(&wire).unwrap();
+        let decoded: Wire = serde_json::from_str(&text).expect("a finite in-range vector decodes");
+        assert_eq!(
+            decoded.swift.as_nanosecond() - value.as_nanosecond(),
+            swift_drift,
+            "swift seconds drift changed for {value}"
+        );
+        assert_eq!(
+            decoded.millis.as_nanosecond() - value.as_nanosecond(),
+            millis_drift,
+            "epoch milliseconds drift changed for {value}"
+        );
+        // The RFC 3339 field is exact, so the drift is entirely the number modules'.
+        assert_eq!(decoded.plain, value, "RFC 3339 field changed for {value}");
+    }
+
+    // One nanosecond before the epoch maps onto the epoch in the seconds field, and stays put in milliseconds.
+    let one_ns_before = Wire {
+        swift: before_epoch,
+        millis: before_epoch,
+        optional: Some(before_epoch),
+        plain: before_epoch,
+    };
+    let decoded: Wire =
+        serde_json::from_str(&serde_json::to_string(&one_ns_before).unwrap()).unwrap();
+    assert_eq!(decoded.swift, Timestamp::UNIX_EPOCH);
+    assert_eq!(decoded.millis, before_epoch);
+    assert_eq!(decoded.plain, before_epoch);
+
+    // Both bounds are refused on the way in, and the message is the same one the baseline gave.
+    for value in [Timestamp::MIN, Timestamp::MAX] {
+        let wire = Wire {
+            swift: value,
+            millis: value,
+            optional: Some(value),
+            plain: value,
+        };
+        let text = serde_json::to_string(&wire).unwrap();
+        let error =
+            serde_json::from_str::<Wire>(&text).expect_err("a bound is refused by a number field");
+        assert!(
+            error.to_string().starts_with("date out of range"),
+            "bound {value} gave {error}"
+        );
+    }
+
+    // Per field, the exact bound outcomes: the maximum's seconds do decode, 2,559 ns short of the exact instant,
+    // while its milliseconds saturate and are refused; the minimum saturates in both number fields.
+    let max_swift: RefField =
+        serde_json::from_str(&serde_json::to_string(&RefField { at: Timestamp::MAX }).unwrap())
+            .expect("seconds decode");
+    assert_eq!(
+        max_swift.at.as_nanosecond() - Timestamp::MAX.as_nanosecond(),
+        -2_559
+    );
+    for bound in [Timestamp::MAX, Timestamp::MIN] {
+        let millis = serde_json::to_string(&MillisField { at: bound }).unwrap();
+        assert!(
+            serde_json::from_str::<MillisField>(&millis).is_err(),
+            "milliseconds of {bound} decode"
+        );
+    }
+    let min_swift = serde_json::to_string(&RefField { at: Timestamp::MIN }).unwrap();
+    assert!(
+        serde_json::from_str::<RefField>(&min_swift).is_err(),
+        "seconds of the minimum decode"
+    );
+}
+
+/// One Swift-reference-seconds field alone, for the per-field bound checks.
+#[derive(Debug, Serialize, Deserialize)]
+struct RefField {
+    #[serde(with = "crate::json::swift_reference_date")]
+    at: Timestamp,
+}
+
+/// One epoch-milliseconds field alone.
+#[derive(Debug, Serialize, Deserialize)]
+struct MillisField {
+    #[serde(with = "crate::json::millis_since_1970")]
+    at: Timestamp,
+}
+
+/// `checked_add_seconds` is the domain's fallible arithmetic: it reports the range error `add_seconds` swallows by
+/// saturating, so a caller that must not silently land on a bound can tell.
+#[test]
+fn checked_add_seconds_reports_range_errors() {
+    // In range: the same answer `add_seconds` gives, rounding to the nearest nanosecond.
+    assert_eq!(
+        Timestamp::UNIX_EPOCH.checked_add_seconds(1.5),
+        Ok(t(1, 500_000_000))
+    );
+    assert_eq!(
+        Timestamp::UNIX_EPOCH.checked_add_seconds(-0.25),
+        Ok(t(0, -250_000_000))
+    );
+    assert_eq!(
+        Timestamp::UNIX_EPOCH.checked_add_seconds(1.4e-9),
+        Ok(t(0, 1))
+    );
+    assert_eq!(Timestamp::UNIX_EPOCH.checked_add_seconds(0.0), Ok(t(0, 0)));
+    assert_eq!(
+        Timestamp::MAX.checked_add_seconds(-1.0e-9),
+        Ok(Timestamp::from_nanosecond(Timestamp::MAX.as_nanosecond() - 1).unwrap())
+    );
+
+    // A NaN is not a range error: it leaves the instant alone, exactly as `add_seconds` does.
+    assert_eq!(t(5, 123).checked_add_seconds(f64::NAN), Ok(t(5, 123)));
+
+    // Past a bound, an error rather than a saturated instant.
+    for (value, seconds, below) in [
+        (Timestamp::MAX, 1.0, false),
+        (Timestamp::MAX, 1.0e-9, false),
+        (Timestamp::UNIX_EPOCH, f64::INFINITY, false),
+        (Timestamp::UNIX_EPOCH, 1.0e300, false),
+        (Timestamp::MIN, -1.0, true),
+        (Timestamp::MIN, -1.0e-9, true),
+        (Timestamp::UNIX_EPOCH, f64::NEG_INFINITY, true),
+        (Timestamp::UNIX_EPOCH, -1.0e300, true),
+    ] {
+        let error = value
+            .checked_add_seconds(seconds)
+            .expect_err("past the bound");
+        assert_eq!(error, InstantOutOfRange::new(value, seconds));
+        assert_eq!(
+            error.below_min(),
+            below,
+            "{value} with {seconds} was on the wrong side"
+        );
+    }
+
+    // One nanosecond inside each bound is still in range.
+    assert_eq!(
+        Timestamp::MIN.checked_add_seconds(1.0e-9),
+        Ok(Timestamp::from_nanosecond(Timestamp::MIN.as_nanosecond() + 1).unwrap())
+    );
+
+    // The saturating function keeps its old behaviour next to the fallible one.
+    assert_eq!(
+        add_seconds(Timestamp::MAX, 1.0),
+        Timestamp::MAX,
+        "add_seconds still saturates"
+    );
+}
+
+/// The error carries the operands and reads as a domain range error, and it is a `std::error::Error` so a host can
+/// wrap it without depending on anything else.
+#[test]
+fn instant_out_of_range_names_its_operands_and_is_an_error() {
+    let error = Timestamp::MAX
+        .checked_add_seconds(1.0)
+        .expect_err("past the bound");
+    assert_eq!(error.instant(), Timestamp::MAX);
+    assert_eq!(error.seconds(), 1.0);
+    assert_eq!(
+        error.to_string(),
+        "the instant leaves the range of Timestamp"
+    );
+    assert!(!error.below_min());
+    let as_error: &dyn std::error::Error = &error;
+    assert!(as_error.source().is_none());
+
+    // The type names no backing-library type, and reads as an error through the standard trait.
+    fn read(error: impl std::error::Error) -> String {
+        error.to_string()
+    }
+    assert_eq!(read(error), "the instant leaves the range of Timestamp");
 }

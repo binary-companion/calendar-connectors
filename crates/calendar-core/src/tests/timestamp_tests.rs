@@ -179,8 +179,15 @@ fn serde_matches_the_jiff_wire_format() {
     assert!(serde_json::from_str::<Timestamp>("0").is_err());
 }
 
-/// `SystemTime` interop is checked: an instant that `SystemTime` cannot hold exactly is refused rather than rounded
-/// (Windows resolves to 100 ns; Unix to 1 ns).
+/// 0001-01-01T00:00:00Z: a Unix `SystemTime` holds it (signed seconds); a Windows one cannot, because its `FILETIME`
+/// counts 100 ns ticks from 1601.
+const YEAR_ONE_SECOND: i64 = -62_135_596_800;
+
+/// 1601-01-01T00:00:00Z, the earliest instant a Windows `SystemTime` can hold and the `FILETIME` zero point.
+const WINDOWS_FLOOR_SECOND: i64 = -11_644_473_600;
+
+/// `SystemTime` interop is checked: an instant the host clock cannot name exactly is refused rather than rounded.
+/// Whole seconds from the Windows floor onward are exact on every platform.
 #[test]
 fn system_time_interop_is_checked_not_rounded() {
     assert_eq!(
@@ -188,8 +195,7 @@ fn system_time_interop_is_checked_not_rounded() {
         Some(parts(0, 0))
     );
 
-    // Whole seconds are exact everywhere, before and after the epoch.
-    for second in [0, 1, 1_772_973_296, -1, -62_135_596_800] {
+    for second in [0, 1, 1_772_973_296, -1, WINDOWS_FLOOR_SECOND] {
         let t = parts(second, 0);
         let system = t.as_system_time().expect("whole seconds are exact");
         assert_eq!(Timestamp::from_system_time(system), Some(t));
@@ -201,8 +207,59 @@ fn system_time_interop_is_checked_not_rounded() {
         assert_eq!(system, expected);
     }
 
-    // A nanosecond-precision instant round-trips where `SystemTime` resolves to a nanosecond; where it resolves to
-    // 100 ns (Windows), the accessor reports `None` instead of handing back a rounded instant.
+    // The epoch is not "slightly rounded": one nanosecond away from it is a different instant.
+    let neighbours = [parts(0, 1), parts(0, -1), parts(-1, -1)];
+    for t in neighbours {
+        if let Some(system) = t.as_system_time() {
+            let back =
+                Timestamp::from_system_time(system).expect("a SystemTime we made is in range");
+            assert_eq!(back, t, "round trip changed {t}");
+            assert_ne!(back, parts(0, 0), "{t} collapsed onto the epoch");
+        }
+    }
+}
+
+/// An instant before 1601 is outside what a Windows `SystemTime` can hold, and asking for it is refused rather than
+/// panicking. This is the regression pinned: building a `SystemTime` by rounding a Jiff `Timestamp` panicked inside
+/// Jiff's `From` impl (`checked_sub(..).expect(..)`) on Windows for any instant before its 1601 floor, before the
+/// exact round-trip check here could refuse it. A Unix `SystemTime` names these instants exactly.
+#[test]
+fn instants_before_1601_are_refused_not_panicking() {
+    let year_one = parts(YEAR_ONE_SECOND, 0);
+
+    #[cfg(not(windows))]
+    {
+        for t in [year_one, Timestamp::MIN] {
+            let system = t
+                .as_system_time()
+                .expect("Unix SystemTime holds signed seconds");
+            assert_eq!(Timestamp::from_system_time(system), Some(t));
+        }
+    }
+    #[cfg(windows)]
+    {
+        for t in [year_one, Timestamp::MIN] {
+            assert_eq!(t.as_system_time(), None, "before the 1601 floor");
+        }
+    }
+
+    // The floor itself is in range on both platforms, and it is exact.
+    let floor = parts(WINDOWS_FLOOR_SECOND, 0);
+    let system = floor.as_system_time().expect("the 1601 floor is exact");
+    assert_eq!(Timestamp::from_system_time(system), Some(floor));
+
+    // 100 ns before the floor is outside it on Windows, and Unix still names it.
+    let below_floor = Timestamp::from_nanosecond(floor.as_nanosecond() - 100)
+        .expect("still inside the instant range");
+    #[cfg(not(windows))]
+    assert!(below_floor.as_system_time().is_some());
+    #[cfg(windows)]
+    assert_eq!(below_floor.as_system_time(), None);
+}
+
+/// Windows `SystemTime` resolves to 100 ns, so a nanosecond value off that grid is refused there and kept on Unix.
+#[test]
+fn sub_microsecond_alignment_is_platform_checked() {
     let precise = parts(1_772_973_296, 123_456_789);
     #[cfg(not(windows))]
     {
@@ -214,22 +271,12 @@ fn system_time_interop_is_checked_not_rounded() {
         assert_eq!(Timestamp::from_system_time(system), Some(precise));
     }
     #[cfg(windows)]
-    {
-        assert_eq!(precise.as_system_time(), None, "100 ns cannot name 1 ns");
-        // A multiple of 100 ns is exact everywhere.
-        let exact = parts(1_772_973_296, 123_456_700);
-        let system = exact.as_system_time().expect("100 ns resolution");
-        assert_eq!(Timestamp::from_system_time(system), Some(exact));
-    }
+    assert_eq!(precise.as_system_time(), None, "100 ns cannot name 1 ns");
 
-    // The epoch is not "slightly rounded": one nanosecond away from it is a different instant.
-    let neighbours = [parts(0, 1), parts(0, -1), parts(-1, -1)];
-    for t in neighbours {
-        if let Some(system) = t.as_system_time() {
-            let back =
-                Timestamp::from_system_time(system).expect("a SystemTime we made is in range");
-            assert_eq!(back, t, "round trip changed {t}");
-            assert_ne!(back, parts(0, 0), "{t} collapsed onto the epoch");
-        }
+    // A multiple of 100 ns is exact everywhere, including on the 100 ns grid itself: 0 and 900 ns.
+    for nanosecond in [123_456_700, 0, 900] {
+        let aligned = parts(1_772_973_296, nanosecond);
+        let system = aligned.as_system_time().expect("100 ns resolution");
+        assert_eq!(Timestamp::from_system_time(system), Some(aligned));
     }
 }
