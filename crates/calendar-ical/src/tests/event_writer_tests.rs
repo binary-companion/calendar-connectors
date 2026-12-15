@@ -58,7 +58,6 @@ fn read_back(vevent: ICalComponent) -> Vec<calendar_core::model::CalendarEvent> 
         &DateInterval::new(la_time!(2026, 9, 1, 0), la_time!(2026, 10, 1, 0)),
         &context_named("new.ics", &["mailto:me@icloud.test"]),
     )
-    .expect("the conversion is total")
 }
 
 fn reminders_unsupported() -> WriteError {

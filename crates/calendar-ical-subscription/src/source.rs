@@ -472,10 +472,7 @@ impl CalendarSource for ICalSubscriptionSource {
                 zone.clone(),
                 BTreeSet::new(),
             );
-            events.extend(
-                EventReader::events_in(&item.resource, &interval, &context)
-                    .map_err(|error| SourceError::InvalidResponse(error.to_string()))?,
-            );
+            events.extend(EventReader::events_in(&item.resource, &interval, &context));
         }
         events.sort_by_cached_key(|event| (event.start, event.id()));
         Ok(events)

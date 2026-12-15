@@ -3,15 +3,12 @@
 use crate::component::{ICalComponent, ICalParameter, ICalProperty};
 use crate::grapheme::{characters, is, prefix};
 
-/// Error from parsing iCalendar text or an iCalendar operation involving time zones.
+/// Error from parsing iCalendar text.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ICalError {
     /// The text is not valid iCalendar; the message says what was wrong.
     #[error("malformed: {0}")]
     Malformed(String),
-    /// A zone database error. Retained for API compatibility; the built-in zone resolver and writer do not produce it.
-    #[error("zone database: {0}")]
-    ZoneDatabase(String),
 }
 
 /// Parses iCalendar text into an `ICalComponent` tree.

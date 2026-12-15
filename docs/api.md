@@ -1,7 +1,8 @@
 # calendar-connectors: Rust API reference
 
-This is the reference for the Rust crates on the `v2` branch (the `2.x` line). The `1.x` line is a Swift package on
-the `1.x` branch; it is described by [behaviour-contract-1x.md](behaviour-contract-1x.md) and is not covered here.
+This reference and its examples describe the Rust API for the planned Connector `3.0.0` release from `main`.
+For the published `2.x` Rust API, use the reference at your release tag. The historical `1.x` Swift package is
+covered by [behaviour-contract-1x.md](behaviour-contract-1x.md), not by this reference.
 For the full item-level reference build the rustdoc: `cargo doc --no-deps --workspace --open`. Every public item
 has documentation, and the build fails (`missing_docs = "deny"`) if one loses it.
 
@@ -27,18 +28,18 @@ It is deliberately small on the outside:
 
 **The crates are not on crates.io**, and nothing in the repository promises that they will be: every crate has
 `publish = false`, and the crate `version` fields read `0.0.0`. The version of the library is the **git tag** of the
-repository. Until a stable `2.0.0` tag exists, the latest tag is the prerelease `2.0.0-alpha.1`. Depend on a tag, one
-line per crate (all crates come from the same repository and the same tag):
+repository. To install the published 2.x line, use a stable 2.x tag such as `2.0.12` and the documentation at
+that tag. The examples below target the 3.0 API, not 2.x. After `3.0.0` is published,
+use these dependency lines:
 
 ```toml
 [dependencies]
-calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.0-alpha.1" }
-calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.0-alpha.1" }
+calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
+calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
 ```
 
-(`cargo` resolved and compiled exactly this pair when this page was written.) Use the same tag for every
-`calendar-*` crate you depend on. Check the repository's tags or releases page for the newest tag; do not depend on a
-branch. `timetug-shared` consumes the library the same way.
+Use the same published tag for every `calendar-*` crate you depend on. Check the repository's releases page for
+tag availability; do not depend on a branch. `timetug-shared` consumes the library the same way.
 
 Requirements: edition 2024 and Rust 1.99.1 or newer (`rust-version`; the repository pins 1.99.1 in
 `rust-toolchain.toml`). There are no cargo features. Dependencies are exact-pinned in the workspace `Cargo.toml`:
@@ -482,20 +483,29 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 
 ## 10. Versions and the compatibility promise
 
-- **Two lines.** `1.x` is the Swift package on the `1.x` branch (and the tags `1.0.0` to `1.2.1`). `2.x` is this Rust
-  workspace on `v2`; after the cutover it becomes `main`. The line is chosen by the tag you depend on.
-- **Tags.** A version is a git tag `X.Y.Z`; prereleases of the Rust line are `2.0.0-alpha.N`, cut by hand from
-  `v2`. Published tags are immutable. Today only `2.0.0-alpha.1` exists. An alpha makes no stability promise.
-- **From `2.0.0` on (the rule the repository enforces).** Within a major version a release must drop into an
-  existing host with no change to the host: additions are allowed; removing, renaming or retyping a public item,
-  changing a value or a meaning, or modifying a persisted-format fixture needs a new major version
-  (the pull-request label `semver:major`). Breaking changes to this document count as breaking changes.
-- **What is checked automatically today.** The persisted-format fixtures are strictly add-only (CI `compat` job).
-  There is **no automatic Rust API diff yet** (for example `cargo semver-checks`); the repository's `AGENTS.md` says
-  it will be added with the first stable 2.x tag. Until then the promise on the Rust API is enforced by review.
+- **Stable releases.** Rust releases use immutable `X.Y.Z` tags from `main`. Published `2.x` tags remain available;
+  `3.0.0` is planned, not published by this branch. `1.x` tags are the legacy Swift line. The manual `v2` Rust alpha
+  path (for example `2.0.0-alpha.1`) predates stable Rust on `main` and is not the 3.0 release path.
+- **Within a major version.** A release must drop into an existing host with no change to the host: additions are
+  allowed; removing, renaming or retyping a public item, changing a value or a meaning, or modifying a persisted-format
+  fixture needs a new major version (the pull-request label `semver:major`). Breaking changes to this document count
+  as breaking changes.
+- **What CI checks.** The `compat` job checks that persisted-format fixtures are strictly add-only against the highest
+  stable tag reachable from the PR base. The workflow skips that check for `semver:major`; the fixtures remain frozen
+  and the workspace tests still replay them. There is no automatic Rust API diff; review enforces that promise.
 - **The crate `version` fields are `0.0.0` and unrelated to the tag.** Do not infer compatibility from them.
 - **Toolchain.** The pinned toolchain is raised only by a reviewed pull request, together with `timetug-shared`.
   Treat a rise of `rust-version` as something to read in the release notes.
+
+### Breaking changes planned for 3.0
+
+The public time API uses the library's own `Timestamp` and owned `Zone` operations, not Jiff types.
+`UrlString` provides relative URL resolution without exposing the URL parser's type.
+
+> **Timestamp reads:** Connector 3.0 rejects timestamps that resolve to an instant less than one second
+> below `Timestamp::MIN` (`-009999-01-02T01:59:59Z`). Jiff 0.2.42 accepted these inputs only in release
+> builds; debug parsing and named-zone queries could panic. Connector rejects them rather than clamping
+> or shifting them. In-range timestamp encoding and legacy fractional-offset rounding are unchanged.
 
 ## 11. Platforms
 

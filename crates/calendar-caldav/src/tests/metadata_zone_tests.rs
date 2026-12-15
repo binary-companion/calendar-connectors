@@ -1,18 +1,14 @@
 //! The `calendar-timezone` hint on a calendar collection: a value that names no zone leaves the calendar on the
-//! default zone, and a zone database the metadata lookup could not ask is reported, not read as "no zone named".
+//! default zone. A custom definition can supply a zone even when its TZID is not a recognized name.
 
-use calendar_core::failure::Failure;
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
-use calendar_ical::{ICalComponent, ICalError};
 
 use super::support::CalDavHarness;
 use crate::dav_xml::{Dav, DavResponse, DavXml};
-use crate::source::look_up_metadata_zone;
 
-/// A `VTIMEZONE` with daylight rules but no `X-LIC-LOCATION`: placing it needs the zone database, so its lookup is the
-/// one that can fail.
-const DATABASE_PLACED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Central European \
-                                Time\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\n\
+/// A `VTIMEZONE` with daylight rules but no `X-LIC-LOCATION`: its offsets and transition months identify a zone.
+const DATABASE_PLACED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Custom Central European Rules\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\n\
                                 TZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\n\
                                 BEGIN:DAYLIGHT\r\nDTSTART:19700329T020000\r\nTZOFFSETFROM:+0100\r\n\
                                 TZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\n\
@@ -43,19 +39,6 @@ fn response_with_zone(text: Option<&str>) -> DavResponse {
     multistatus.responses.remove(0)
 }
 
-/// A metadata zone lookup that fails the way the zone database can. The real lookup cannot fail today (both instant
-/// ranges are one), so this is the only way to prove the failure is not read as "no zone named".
-fn failing_lookup(_calendar: &ICalComponent, _tzid: &str) -> Result<Option<Zone>, ICalError> {
-    Err(ICalError::ZoneDatabase(
-        "injected: the conversion failed".to_string(),
-    ))
-}
-
-/// A lookup that answers "no zone named", so the test can tell a fallback from a failure.
-fn unmatched_lookup(_calendar: &ICalComponent, _tzid: &str) -> Result<Option<Zone>, ICalError> {
-    Ok(None)
-}
-
 /// The positive control: a `TZID` the zone database knows by name is used, so the fallbacks below are not simply
 /// "always the default zone".
 #[tokio::test]
@@ -67,8 +50,7 @@ async fn a_metadata_zone_the_database_knows_is_used() {
          END:VCALENDAR\r\n",
     ));
     let info = source
-        .calendar_from_with(&response, "home", &None, look_up_metadata_zone)
-        .expect("a readable response is not a failure")
+        .calendar_from(&response, "home", &None)
         .expect("the response is a calendar");
     assert_eq!(info.zone, Zone::named("America/New_York").unwrap());
 }
@@ -79,13 +61,7 @@ async fn a_calendar_without_a_metadata_zone_uses_the_default_zone() {
     let h = CalDavHarness::new();
     let source = h.source().await;
     let info = source
-        .calendar_from_with(
-            &response_with_zone(None),
-            "home",
-            &None,
-            look_up_metadata_zone,
-        )
-        .expect("a readable response is not a failure")
+        .calendar_from(&response_with_zone(None), "home", &None)
         .expect("the response is a calendar");
     assert_eq!(info.zone, super::support::harness_default_zone());
 }
@@ -101,13 +77,7 @@ async fn malformed_metadata_zone_falls_back_to_the_default_zone() {
         "not a calendar at all",
     ] {
         let info = source
-            .calendar_from_with(
-                &response_with_zone(Some(text)),
-                "home",
-                &None,
-                look_up_metadata_zone,
-            )
-            .expect("a value the parser rejects is not a failure")
+            .calendar_from(&response_with_zone(Some(text)), "home", &None)
             .expect("the response is a calendar");
         assert_eq!(
             info.zone,
@@ -123,57 +93,45 @@ async fn an_unmatched_metadata_zone_falls_back_to_the_default_zone() {
     let h = CalDavHarness::new();
     let source = h.source().await;
     let info = source
-        .calendar_from_with(
+        .calendar_from(
             &response_with_zone(Some(
                 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Nowhere/Special\r\nEND:VTIMEZONE\r\n\
                  END:VCALENDAR\r\n",
             )),
             "home",
             &None,
-            unmatched_lookup,
         )
-        .expect("an unmatched zone is not a failure")
         .expect("the response is a calendar");
     assert_eq!(info.zone, super::support::harness_default_zone());
 }
 
-/// The zone database failing is reported through the caller's existing error, not read as "no zone named": a calendar
-/// whose zone could not be read must not be quietly placed on the default zone.
+/// A custom TZID is resolved through the collection's own VTIMEZONE, not just by name.
 #[tokio::test]
-async fn a_zone_database_failure_is_reported_rather_than_read_as_no_zone() {
+async fn a_custom_metadata_zone_is_resolved_from_its_definition() {
     let h = CalDavHarness::new();
     let source = h.source().await;
-    let failed = source.calendar_from_with(
-        &response_with_zone(Some(DATABASE_PLACED)),
-        "home",
-        &None,
-        failing_lookup,
-    );
-    match failed {
-        Err(Failure::Host(message)) => assert!(
-            message.contains("zone database"),
-            "the zone-database failure must keep its own text, got {message:?}"
-        ),
-        other => panic!("a failed zone lookup must be reported, got {other:?}"),
-    }
+    let info = source
+        .calendar_from(&response_with_zone(Some(DATABASE_PLACED)), "home", &None)
+        .expect("the response is a calendar");
+    let january = Timestamp::parse("2000-01-15T12:00:00Z").unwrap();
+    let july = Timestamp::parse("2000-07-15T12:00:00Z").unwrap();
+    assert_eq!(info.zone.offset_seconds(january), 3600);
+    assert_eq!(info.zone.offset_seconds(july), 7200);
 }
 
-/// The same failure ends the calendar list rather than dropping the affected calendar from it: a list that quietly
-/// omitted a calendar is a list the caller would take as complete.
+/// An unrecognized zone hint does not hide the collection from a real calendar list.
 #[tokio::test]
-async fn a_zone_database_failure_stops_the_calendar_list() {
+async fn an_unrecognized_zone_does_not_drop_the_calendar_from_the_list() {
     let h = CalDavHarness::new();
     h.server.configure(|state| {
         state.collections.get_mut("home").unwrap().time_zone_id =
-            Some("Central European Time".to_string());
+            Some("Nowhere/Special".to_string());
     });
     let source = h.source().await;
-
-    match source.load_calendars_with(failing_lookup).await {
-        Err(Failure::Host(message)) => assert!(
-            message.contains("zone database"),
-            "the zone-database failure must keep its own text, got {message:?}"
-        ),
-        other => panic!("a failed zone lookup must stop the list, got {other:?}"),
-    }
+    let calendars = source.load_calendars().await.expect("the list is readable");
+    let home = calendars
+        .iter()
+        .find(|info| info.descriptor.id == "home")
+        .expect("home is listed");
+    assert_eq!(home.zone, super::support::harness_default_zone());
 }

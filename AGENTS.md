@@ -2,19 +2,19 @@
 
 ## What this is
 
-The portable calendar connector library used by TimeTug (Mac now, Windows next). On `v2` it is a Rust Cargo workspace of eight crates; `v2` has no Swift left. The 1.x Swift package lives on `main` (and in the tags `1.0.7` to `1.2.1`) and `main` keeps releasing it until the Rust engine program moves the default branch.
+The portable calendar connector library used by TimeTug (Mac now, Windows next). It is a Rust Cargo workspace of eight crates. Stable Rust releases come from `main`; the historical 1.x Swift package remains available at its release tags. This branch prepares 3.0; it does not publish it.
 
 The library imports nothing from TimeTug and nothing platform specific. Platform adapters (Keychain, Network.framework loopback, EventKit, Windows Credential Locker, the HTTP stack) live in the hosts and are reached through traits, never here (`docs/host-http-contract.md`). It builds and passes its tests on macOS, Linux, Windows x64 and Windows ARM64.
 
-## The Rust workspace (`v2`)
+## The Rust workspace
 
 - Layout: a Cargo workspace at the root, one crate per former Swift product in `crates/` (`calendar-core`, `calendar-oauth`, `calendar-ical`, `calendar-google`, `calendar-microsoft`, `calendar-caldav`, `calendar-ical-subscription`, `calendar-test-support`). The dependency table is `ALLOWED` in `scripts/ci/check-crate-architecture.py`. `Cargo.lock` is committed. A new crate needs a line in that table, tests and an entry in `docs/api.md`.
 - Public surface: `docs/api.md` (the Rust API reference; its examples are files under `crates/*/examples/` that `cargo test` runs, so change the example and regenerate the listing together); what a host owes for HTTP: `docs/host-http-contract.md`. `docs/behaviour-contract-1x.md` is the Swift-era behaviour text.
 - Toolchain: pinned in `rust-toolchain.toml` (1.99.1, with rustfmt, clippy and the targets of design section 6.4); raise it only in a reviewed pull request, together with `timetug-shared`. External crates are pinned exactly in `[workspace.dependencies]`; a crate not on the list of conventions section 3 needs a decision record, and `deny.toml` (the `allow` list), `EXTERNAL` in the architecture script and the pin must change together. `tokio` has only `rt`, `time`, `sync`, `macros` (`scripts/ci/check-tokio-features.py`). `cargo-deny` is pinned at 0.20.2 in the `rust-lint` job of `ci.yml`.
-- Rules for the code: the conventions file `docs/superpowers/plans/2026-11-10-rust-port-conventions.md` in `timetug` (design section 6.3 holds the language rules). Open pull requests against `v2`; never push to `v2` or `main`.
+- Rules for the code: the conventions file `docs/superpowers/plans/2026-11-10-rust-port-conventions.md` in `timetug` (design section 6.3 holds the language rules). Open pull requests against `main`; never push directly to `main` or `v2`.
 - Microsoft sign-in requests read-only scopes (`scripts/ci/check-repository-contracts.py` pins the list in `crates/calendar-microsoft`); widening them is a deliberate, reviewed change.
 - Connector code takes time from the caller (`Now` or an explicit `Timestamp`), not from Jiff's `Timestamp::now` or `ZonedDateTime::now`. Host examples and opt-in live test helpers supply the clock. The engine's `check-no-clock.py` and the third-party notices for its distributed binaries live in `timetug-shared`, not this source-only repository (see `docs/licensing.md`).
-- The program's design, conventions and tracker are in the `timetug` repository under `docs/superpowers/`; this repository's records are in `docs/history/rust-port/` (`README.md` names the last commit that still had the Swift package).
+- The program's design, conventions and tracker are in the `timetug` repository under `docs/superpowers/`; this repository's records are in `docs/history/rust-port/` (see the history README for the last dual-language commit).
 
 ### Frozen data
 
@@ -24,26 +24,26 @@ The library imports nothing from TimeTug and nothing platform specific. Platform
 
 ## Repositories
 
-- `calendar-connectors` (this repository): the library. Released as `X.Y.Z` tags from `main`; prereleases `2.0.0-<name>` from `v2`.
-- `timetug-shared`: the engine (Rust on its `v2`), the C interface and the .NET package. Depends on this library by git tag.
+- `calendar-connectors` (this repository): the library. Stable releases are `X.Y.Z` tags from `main`; the manual `2.0.0-<name>` prerelease path from `v2` is historical, not the path for 3.0.
+- `timetug-shared`: the Rust engine, the C interface and the .NET package. Depends on this library by git tag.
 - `timetug`: the Mac app and the product website.
 - `timetug-windows` (later): the WinUI app.
 
-Dependency direction: `calendar-connectors` <- `timetug-shared` <- the apps; `timetug` also depends on this library directly.
+Dependency direction: `calendar-connectors` <- `timetug-shared` <- the apps; the Mac app consumes the connector through Shared rather than pinning it directly.
 
 ## Backward compatibility
 
 Owner rule (2026-10-16): within a major version, a release of this library must drop into an existing front end with no change to that front end; front ends are not released when the library is, and their releases stay owner-initiated. Additions are allowed. Removing, renaming or retyping anything, changing a value or a meaning, or modifying a persisted-format fixture needs the pull request label `semver:major` (which also makes the release a major version).
 
-On every pull request the `compat` job of `ci.yml` compares with the baseline, the highest `X.Y.Z` tag reachable from the base branch (`scripts/ci/compat/compat.py`, an adapted copy of the one in `timetug-shared`; the repositories do not depend on each other, so change both on purpose; its tests are `scripts/ci/tests/test_compat.py`). On `v2` that baseline is the last 1.x tag, a Swift release, so only the contracts that carry over from Swift to Rust are checked:
+On every pull request the `compat` job of `ci.yml` compares with the baseline, the highest `X.Y.Z` tag reachable from the base branch (`scripts/ci/compat/compat.py`, an adapted copy of the one in `timetug-shared`; the repositories do not depend on each other, so change both on purpose; its tests are `scripts/ci/tests/test_compat.py`). Against the 3.0 release base on `main` that tag is `2.0.12`. CI checks persisted formats:
 
-1. Persisted data: `fixtures/persisted-formats/<version>/` holds files that release's own code wrote: `connections.json` (a connection of every kind with the `config` keys its kind writes) and `sync-state.json` (the Google and Microsoft calendar-set keys and tokens, Microsoft's stored delta positions, and the CalDAV list signature and markers). They are strictly add-only: an existing file never changes, even by whitespace, and is never deleted; a new version directory is fine. The baseline tag keeps them under `Tests/PersistedFormats/`, so the job runs `compat.py frozen "$BASELINE" --strict fixtures/persisted-formats --moved Tests/PersistedFormats=fixtures/persisted-formats`: a baseline file must exist byte-identical at its old path or at the same place under the new one. The `persisted_format_tests.rs` files of the crates load them with the current code and check the meaning (each connection still opens through its kind, tokens and delta positions still parse, the same CalDAV calendars still give the stored signature). When a release changes what it writes, add `fixtures/persisted-formats/<that version>/` generated with that release's code and load it in the tests too.
+1. Persisted data: `fixtures/persisted-formats/<version>/` holds files that release's own code wrote: `connections.json` (a connection of every kind with the `config` keys its kind writes) and `sync-state.json` (the Google and Microsoft calendar-set keys and tokens, Microsoft's stored delta positions, and the CalDAV list signature and markers). They are strictly add-only: an existing file never changes, even by whitespace, and is never deleted; a new version directory is fine. Older Swift tags kept them under `Tests/PersistedFormats/`; the job handles both layouts with `compat.py frozen "$BASELINE" --strict fixtures/persisted-formats --moved Tests/PersistedFormats=fixtures/persisted-formats`: a baseline file must exist byte-identical at its old path or at the same place under the new one. The `persisted_format_tests.rs` files of the crates load them with the current code and check the meaning (each connection still opens through its kind, tokens and delta positions still parse, the same CalDAV calendars still give the stored signature). When a release changes what it writes, add `fixtures/persisted-formats/<that version>/` generated with that release's code and load it in the tests too.
 
-The Swift public API diff (`swift package diagnose-api-breaking-changes`) is gone: there is no Swift API on `v2` to compare, and the Rust API has no earlier release. Once a `2.x` tag exists, a Rust API check (for example `cargo semver-checks`) belongs here; add it in the pull request that publishes the first one.
+The Swift public API diff (`swift package diagnose-api-breaking-changes`) is historical. There is no automated Rust API diff yet; reviewers must enforce the compatibility rule against the published Rust API. The planned 3.0 exceptions are documented in `docs/api.md`.
 
 Not covered: changed behaviour behind an unchanged API, and the provider responses the library parses (they live inline in the tests, which run against the current code only).
 
-With the `semver:major` label each check is skipped with a notice; the checks are also skipped on pushes and before the first release. Adding or removing a label re-runs CI.
+With the `semver:major` label the `compat` comparison is skipped with a notice; the fixtures remain frozen and the workspace tests still replay them. The comparison also does not run on pushes or before the first stable release. Adding or removing a label re-runs CI.
 
 ## Verify
 
@@ -65,11 +65,11 @@ Do not tag by hand. A push to `main` runs `release.yml`. A read-only preflight c
 
 The `release` concurrency group uses `queue: max` with `cancel-in-progress: false`: GitHub keeps up to 100 pending runs of the group, instead of the default single queue where a newly queued push replaces the pending run. Under normal queue capacity a docs push no longer replaces a pending code release, so its `semver:*` labels are not lost; only a full queue (100 pending runs) cancels a new run, and it cancels the newcomer. `queue` cannot be combined with `cancel-in-progress: true` (a workflow validation error). actionlint 1.7.12, the latest as of 2026-12-10, does not know the key yet and reports `unexpected key "queue" for "concurrency" section (syntax-check)`; it is an upstream gap, not a repository error, and the setting is GitHub-documented.
 
-On the normal release path, the highest `semver:*` label among the pull requests merged since the latest tag picks the bump (patch by default), including commits from pushes that didn't publish. The workflow tags and publishes. After a version is published, the `notify` job of `release.yml` dispatches `library-released` to `timetug` and to `timetug-shared` (one dispatch each; a failure to reach one does not stop the other, and fails the run), whose `Bump dependencies` workflows open a "Bump calendar-connectors to X.Y.Z" pull request (opened by `timetug-bot`, never merged by it). Merging to `v2` releases nothing.
+On the normal release path, the highest `semver:*` label among the pull requests merged since the latest tag picks the bump (patch by default), including commits from pushes that didn't publish. The workflow tags and publishes. After a version is published, the `notify` job of `release.yml` dispatches `library-released` only to `timetug-shared`; a failed dispatch fails the job. Shared's dependency-bump workflow can open a PR for supported bumps but does not automatically adopt a new major. Neither app receives a Connector dispatch or publishes as a side effect.
 
-Prereleases of the Rust line come from `v2` by hand: dispatch `Release` on the `v2` ref with the `prerelease` input, for example `gh workflow run Release --repo binary-companion/calendar-connectors --ref v2 -f prerelease=alpha.1`. That tags the dispatched `v2` commit `2.0.0-alpha.1` and publishes a GitHub prerelease. There is no package and no `library-released` dispatch; the dependents move to it by hand (`timetug-shared`'s `bump-cargo-dependency.py 2.0.0-alpha.1`). The `prerelease` job runs on the `v2` ref only and fails on any other; `scripts/release/next-version.sh --prerelease <name>` builds and validates the version, and the job's version step refuses a tag name that already points at another commit. Prerelease tags never count as the compatibility baseline or as the latest release (only strict `X.Y.Z` tags do).
+The legacy Rust prerelease path is a manual `Release` dispatch on `v2` with the `prerelease` input. It creates a GitHub prerelease such as `2.0.0-alpha.1`, without a package or a downstream dispatch. Merging to `v2` releases nothing. This path is not used for 3.0. The `prerelease` job runs on the `v2` ref only and fails on any other; `scripts/release/next-version.sh --prerelease <name>` builds and validates the version, and the job's version step refuses a tag name that already points at another commit. Prerelease tags never count as the compatibility baseline or as the latest release (only strict `X.Y.Z` tags do).
 
-Breaking changes to the public API need `semver:major`. The agent never merges or publishes; the owner does.
+Breaking changes to the public API need `semver:major`. The planned Connector 3.0 PR targets `main` and must carry that label. Include the exact **Timestamp reads** note from `docs/api.md` in the 3.0 PR description under **Breaking changes** and in the authorized GitHub release body. The agent never merges or publishes; the owner must explicitly approve each release-producing PR with its publication effect stated.
 
 ## Finding code
 

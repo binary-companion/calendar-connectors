@@ -31,7 +31,6 @@ fn events(feed: &ParsedFeed, window: &DateInterval) -> Vec<CalendarEvent> {
                     BTreeSet::new(),
                 ),
             )
-            .expect("the conversion is total")
         })
         .collect();
     all.sort_by_cached_key(|event| (event.start, event.id()));

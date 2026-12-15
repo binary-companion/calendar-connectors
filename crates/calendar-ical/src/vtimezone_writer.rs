@@ -5,7 +5,6 @@ use calendar_core::civil;
 use calendar_core::time::{Zone, add_seconds};
 
 use crate::component::{ICalComponent, ICalProperty};
-use crate::content_line::ICalError;
 use crate::ical_values::ICalValues;
 use crate::zone_support::{abbreviation, is_daylight_saving, next_transition};
 
@@ -14,18 +13,10 @@ pub enum VTimeZoneWriter {}
 
 impl VTimeZoneWriter {
     /// One observance per transition from a year before `start` through `end` (at most 400), or a single `STANDARD`
-    /// observance for a zone without transitions. `Ok(None)` for UTC, which is written with `Z` instead.
-    ///
-    /// Transition queries are total (`Zone::next_transition` takes a domain instant directly), so there is no
-    /// conversion failure that could masquerade as a zone without transitions or return a partial definition.
-    /// The existing `Result` signature is retained.
-    pub fn component(
-        zone: &Zone,
-        start: Timestamp,
-        end: Timestamp,
-    ) -> Result<Option<ICalComponent>, ICalError> {
+    /// observance for a zone without transitions. `None` for UTC, which is written with `Z` instead.
+    pub fn component(zone: &Zone, start: Timestamp, end: Timestamp) -> Option<ICalComponent> {
         if zone.identifier() == "UTC" || zone.identifier() == "GMT" {
-            return Ok(None);
+            return None;
         }
         let utc = Zone::utc();
         let mut observances: Vec<ICalComponent> = Vec::new();
@@ -60,17 +51,18 @@ impl VTimeZoneWriter {
                 &abbreviation(zone, transition),
                 Vec::new(),
             ));
-            let name = if is_daylight_saving(zone, transition) {
-                "DAYLIGHT"
-            } else {
-                "STANDARD"
-            };
-            observances.push(ICalComponent::new(name, properties, Vec::new()));
+            observances.push(ICalComponent::new(
+                if is_daylight_saving(zone, transition) {
+                    "DAYLIGHT"
+                } else {
+                    "STANDARD"
+                },
+                properties,
+                Vec::new(),
+            ));
             cursor = transition;
         }
         if observances.is_empty() {
-            // A zone with no transition in the range (Tokyo, a fixed offset) is written as one `STANDARD` observance.
-            // The search is total, so this is the zone's own answer that it has no transitions, never a failure.
             let offset = i64::from(zone.offset_seconds(start));
             observances = vec![ICalComponent::new(
                 "STANDARD",
@@ -82,11 +74,11 @@ impl VTimeZoneWriter {
                 Vec::new(),
             )];
         }
-        Ok(Some(ICalComponent::new(
+        Some(ICalComponent::new(
             "VTIMEZONE",
             vec![ICalProperty::with_value("TZID", zone.identifier())],
             observances,
-        )))
+        ))
     }
 
     pub(crate) fn offset_text(seconds: i64) -> String {

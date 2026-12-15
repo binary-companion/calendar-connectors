@@ -1,16 +1,16 @@
 # calendar-connectors
 
-A portable library that reads and writes calendars through Google, Microsoft Graph, CalDAV (including iCloud) and iCalendar links, with one event model. On the `v2` branch it is written in Rust: eight crates in a Cargo workspace, with no Swift left. The 1.x line is a Swift package on `main`. The Rust crates build and pass their tests on macOS, Linux, Windows x64 and Windows ARM64 (all four run in CI).
+A portable library that reads and writes calendars through Google, Microsoft Graph, CalDAV (including iCloud) and iCalendar links, with one event model. The stable Rust line releases from `main`: eight crates in a Cargo workspace, with no Swift left. The historical 1.x Swift package is available from its release tags. The Rust crates build and pass their tests on macOS, Linux, Windows x64 and Windows ARM64 (all four run in CI).
 
 ## Crates
 
 In `crates/`: `calendar-core` (model, connector and source traits, stores, recurrence), `calendar-oauth` (PKCE and refresh), `calendar-ical`, `calendar-google`, `calendar-microsoft`, `calendar-caldav`, `calendar-ical-subscription`, `calendar-test-support`. The public Rust API reference, with runnable examples, is [docs/api.md](docs/api.md); the host supplies HTTP through the `HttpTransport` trait ([docs/host-http-contract.md](docs/host-http-contract.md)). Every test of the Swift package has a Rust counterpart ([docs/history/rust-port/test-parity.md](docs/history/rust-port/test-parity.md)); the files that 1.x wrote on users' disks ([fixtures/persisted-formats](fixtures/persisted-formats)) and the golden vectors from the Swift code ([vectors](vectors/README.md)) are replayed by the Rust tests.
 
-## Use (Rust, 2.x on `v2`)
+## Use (Rust)
 
-The crates are not published to a registry. Hosts take them from a git tag: `2.0.0-<prerelease>` prereleases are cut from `v2` by hand (see Releases); the latest is `2.0.0-alpha.1`. Install lines and runnable examples are in [docs/api.md](docs/api.md). Build and test with `cargo test --workspace` (the toolchain is pinned in `rust-toolchain.toml`). A host implements `HttpTransport`, `CredentialStore`, `SyncStateStore` and the OAuth interaction, then builds a connector kind such as `GoogleConnectorKind::new(...)`.
+The crates are not published to a registry. Pin every `calendar-*` dependency to the same published git tag. For stable 2.x, use a tag such as [`2.0.12`](https://github.com/binary-companion/calendar-connectors/tree/2.0.12) and its documentation. This branch's [API reference](docs/api.md) and runnable examples describe the planned 3.0 release, not a published 3.0 tag. Build and test the checkout with `cargo test --workspace --locked` (the toolchain is pinned in `rust-toolchain.toml`). A host implements `HttpTransport`, `CredentialStore`, `SyncStateStore` and the OAuth interaction, then builds a connector kind such as `GoogleConnectorKind::new(...)`.
 
-## Use (Swift package, 1.x on `main`)
+## Legacy use (Swift package, 1.x tags)
 
 ```swift
 .package(url: "https://github.com/binary-companion/calendar-connectors", from: "1.0.0")
@@ -20,9 +20,9 @@ The crates are not published to a registry. Hosts take them from a git tag: `2.0
 
 ## Releases
 
-`main` (Swift, 1.x): every merge publishes a version tag (`X.Y.Z`) and a GitHub release. The `semver:major`, `semver:minor` or `semver:patch` labels of the pull requests merged since the latest tag choose the bump (the highest wins); patch is the default. Published tags are immutable. After each release the `notify` job dispatches `library-released` to [TimeTug](https://github.com/binary-companion/timetug) and to `timetug-shared`, whose `Bump dependencies` workflows open a "Bump calendar-connectors to X.Y.Z" pull request (opened by `timetug-bot`, never merged by it).
+Stable releases use `X.Y.Z` tags and GitHub releases from `main`. Ordinary docs-only pushes skip publication. On the normal release path, the highest `semver:*` label among pull requests merged since the latest stable tag chooses the bump (patch by default). Published tags are immutable. After publication the workflow notifies only [`timetug-shared`](https://github.com/binary-companion/timetug-shared) through `library-released`. That dispatch does not publish Shared or either app, and a cross-major Connector adoption in Shared requires a separate reviewed change. The planned `3.0.0` follows the stable `main` path and requires owner approval.
 
-`v2` (Rust): merging releases nothing. The owner cuts a prerelease by dispatching `Release` on the `v2` ref with the `prerelease` input: `gh workflow run Release --repo binary-companion/calendar-connectors --ref v2 -f prerelease=alpha.1` tags the `v2` commit `2.0.0-alpha.1` and publishes a GitHub prerelease (no package, no dependents notified).
+Historically, Rust prereleases such as `2.0.0-alpha.1` were cut by manual dispatch on `v2`. That separate prerelease path does not notify dependents and is not used for 3.0.
 
 ## License
 

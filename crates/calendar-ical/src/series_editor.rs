@@ -7,7 +7,6 @@ use calendar_core::time::{DateInterval, Zone, add_seconds, seconds_between};
 use calendar_core::write::types::{EventField, WriteError};
 
 use crate::component::{ICalComponent, ICalParameter, ICalProperty};
-use crate::content_line::ICalError;
 use crate::event_reader::EventReader;
 use crate::event_resource::EventResource;
 use crate::event_writer::EventWriter;
@@ -70,14 +69,10 @@ impl SeriesEditor {
         master: &ICalComponent,
         resolver: &TimeZoneResolver,
         calendar_zone: &Zone,
-    ) -> Result<Option<Form>, ICalError> {
-        let Some(start) = master.property("DTSTART") else {
-            return Ok(None);
-        };
-        let Some(value) = ICalValues::date_value(start) else {
-            return Ok(None);
-        };
-        Ok(Some(match value {
+    ) -> Option<Form> {
+        let start = master.property("DTSTART")?;
+        let value = ICalValues::date_value(start)?;
+        Some(match value {
             ICalDateValue::Date(_) => Form {
                 zone: calendar_zone.clone(),
                 is_all_day: true,
@@ -94,7 +89,7 @@ impl SeriesEditor {
                 tzid: Some(tzid), ..
             } => Form {
                 zone: resolver
-                    .zone_for(&tzid)?
+                    .zone_for(&tzid)
                     .unwrap_or_else(|| calendar_zone.clone()),
                 is_all_day: false,
                 tzid: Some(tzid),
@@ -106,7 +101,7 @@ impl SeriesEditor {
                 tzid: None,
                 floating: true,
             },
-        }))
+        })
     }
 
     // MARK: Overrides and exclusions
@@ -117,29 +112,20 @@ impl SeriesEditor {
         resource: &EventResource,
         slot: Timestamp,
         calendar_zone: &Zone,
-    ) -> Result<Option<ICalComponent>, WriteError> {
+    ) -> Option<ICalComponent> {
         let resolver = resource.resolver();
-        for existing in resource.overrides() {
-            if EventReader::recurrence_id_of(existing, &resolver, calendar_zone).map_err(zone)?
-                == Some(slot)
-            {
-                return Ok(Some(existing.clone()));
-            }
+        if let Some(existing) = resource
+            .overrides()
+            .into_iter()
+            .find(|o| EventReader::recurrence_id_of(o, &resolver, calendar_zone) == Some(slot))
+        {
+            return Some(existing.clone());
         }
-        let Some(master) = resource.master() else {
-            return Ok(None);
-        };
-        let Some(timing) =
-            EventReader::timing_of(master, &resolver, calendar_zone).map_err(zone)?
-        else {
-            return Ok(None);
-        };
-        let Some(form) = SeriesEditor::form_of(master, &resolver, calendar_zone).map_err(zone)?
-        else {
-            return Ok(None);
-        };
-        if !SeriesEditor::is_slot(slot, resource, calendar_zone).map_err(zone)? {
-            return Ok(None);
+        let master = resource.master()?;
+        let timing = EventReader::timing_of(master, &resolver, calendar_zone)?;
+        let form = SeriesEditor::form_of(master, &resolver, calendar_zone)?;
+        if !SeriesEditor::is_slot(slot, resource, calendar_zone) {
+            return None;
         }
         let mut copy = master.clone();
         for name in ["RRULE", "RDATE", "EXDATE", "EXRULE"] {
@@ -158,7 +144,7 @@ impl SeriesEditor {
         copy.set(form.property("DTEND", end));
         copy.remove_properties_named("DURATION");
         copy.set(form.property("RECURRENCE-ID", slot));
-        Ok(Some(copy))
+        Some(copy)
     }
 
     /// Puts `vevent` in the resource as the override for `slot`, replacing any existing override of that slot.
@@ -167,20 +153,19 @@ impl SeriesEditor {
         slot: Timestamp,
         resource: &mut EventResource,
         calendar_zone: &Zone,
-    ) -> Result<(), WriteError> {
+    ) {
         let resolver = resource.resolver();
-        let mut events: Vec<ICalComponent> = Vec::new();
-        for event in resource.events() {
-            let keep = event.property("RECURRENCE-ID").is_none()
-                || EventReader::recurrence_id_of(event, &resolver, calendar_zone).map_err(zone)?
-                    != Some(slot);
-            if keep {
-                events.push(event.clone());
-            }
-        }
+        let mut events: Vec<ICalComponent> = resource
+            .events()
+            .into_iter()
+            .filter(|e| {
+                e.property("RECURRENCE-ID").is_none()
+                    || EventReader::recurrence_id_of(e, &resolver, calendar_zone) != Some(slot)
+            })
+            .cloned()
+            .collect();
         events.push(vevent);
         resource.set_events(events);
-        Ok(())
     }
 
     /// Excludes `slot` from the series: adds it to the master's `EXDATE` and drops any override of that slot. Fails
@@ -191,29 +176,25 @@ impl SeriesEditor {
         calendar_zone: &Zone,
     ) -> Result<(), WriteError> {
         let resolver = resource.resolver();
-        if !SeriesEditor::is_slot(slot, resource, calendar_zone).map_err(zone)? {
+        if !SeriesEditor::is_slot(slot, resource, calendar_zone) {
             return Err(WriteError::NotFound);
         }
         let Some(mut master) = resource.master().cloned() else {
             return Err(WriteError::NotFound);
         };
-        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone).map_err(zone)?
-        else {
+        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone) else {
             return Err(WriteError::NotFound);
         };
         let mut excluded =
-            SeriesEditor::dates(&master.properties_named("EXDATE"), &resolver, &form)
-                .map_err(zone)?;
+            SeriesEditor::dates(&master.properties_named("EXDATE"), &resolver, &form);
         excluded.push(slot);
         master.set(form.list_property("EXDATE", &sorted(excluded)));
-        let mut overrides: Vec<ICalComponent> = Vec::new();
-        for o in resource.overrides() {
-            if EventReader::recurrence_id_of(o, &resolver, calendar_zone).map_err(zone)?
-                != Some(slot)
-            {
-                overrides.push(o.clone());
-            }
-        }
+        let overrides: Vec<ICalComponent> = resource
+            .overrides()
+            .into_iter()
+            .filter(|o| EventReader::recurrence_id_of(o, &resolver, calendar_zone) != Some(slot))
+            .cloned()
+            .collect();
         let mut events = vec![master];
         events.extend(overrides);
         resource.set_events(events);
@@ -225,26 +206,20 @@ impl SeriesEditor {
     /// Moves the whole series by `delta` seconds: shifts `EXDATE` and `RDATE` dates and the `RECURRENCE-ID`s of
     /// overrides, and moves each override that still sat at its slot. Does nothing without a master or when `delta` is
     /// 0. The master's own `DTSTART` and `DTEND` are not touched here.
-    pub fn shift(
-        resource: &mut EventResource,
-        delta: f64,
-        calendar_zone: &Zone,
-    ) -> Result<(), WriteError> {
+    pub fn shift(resource: &mut EventResource, delta: f64, calendar_zone: &Zone) {
         let Some(mut master) = resource.master().cloned() else {
-            return Ok(());
+            return;
         };
         if delta == 0.0 {
-            return Ok(());
+            return;
         }
         let resolver = resource.resolver();
-        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone).map_err(zone)?
-        else {
-            return Ok(());
+        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone) else {
+            return;
         };
         for name in ["EXDATE", "RDATE"] {
             let moved: Vec<Timestamp> =
                 SeriesEditor::dates(&master.properties_named(name), &resolver, &form)
-                    .map_err(zone)?
                     .into_iter()
                     .map(|date| SeriesEditor::moved(date, delta, &form))
                     .collect();
@@ -253,78 +228,70 @@ impl SeriesEditor {
                 master.append(form.list_property(name, &sorted(moved)));
             }
         }
-        let mut overrides: Vec<ICalComponent> = Vec::new();
-        for vevent in resource.overrides() {
-            let Some(slot) =
-                EventReader::recurrence_id_of(vevent, &resolver, calendar_zone).map_err(zone)?
-            else {
-                overrides.push(vevent.clone());
-                continue;
-            };
-            let mut copy = vevent.clone();
-            let timing = EventReader::timing_of(vevent, &resolver, calendar_zone).map_err(zone)?;
-            copy.set(form.property("RECURRENCE-ID", SeriesEditor::moved(slot, delta, &form)));
-            // An override still at its slot's time moves with the series; one the user moved keeps its own time.
-            if let Some(timing) = timing
-                && timing.start == slot
-            {
-                copy.set(form.property("DTSTART", SeriesEditor::moved(timing.start, delta, &form)));
-                copy.set(form.property("DTEND", SeriesEditor::moved(timing.end, delta, &form)));
-            }
-            overrides.push(copy);
-        }
+        let overrides: Vec<ICalComponent> = resource
+            .overrides()
+            .into_iter()
+            .map(|vevent| {
+                let Some(slot) = EventReader::recurrence_id_of(vevent, &resolver, calendar_zone)
+                else {
+                    return vevent.clone();
+                };
+                let mut copy = vevent.clone();
+                let timing = EventReader::timing_of(vevent, &resolver, calendar_zone);
+                copy.set(form.property("RECURRENCE-ID", SeriesEditor::moved(slot, delta, &form)));
+                // An override still at its slot's time moves with the series; one the user moved keeps its own time.
+                if let Some(timing) = timing
+                    && timing.start == slot
+                {
+                    copy.set(
+                        form.property("DTSTART", SeriesEditor::moved(timing.start, delta, &form)),
+                    );
+                    copy.set(form.property("DTEND", SeriesEditor::moved(timing.end, delta, &form)));
+                }
+                copy
+            })
+            .collect();
         let mut events = vec![master];
         events.extend(overrides);
         resource.set_events(events);
-        Ok(())
     }
 
     /// Drops `EXDATE`s that no longer match an occurrence of the rule, and overrides whose slot is no longer an
     /// occurrence.
-    pub fn prune_unmatched(
-        resource: &mut EventResource,
-        calendar_zone: &Zone,
-    ) -> Result<(), WriteError> {
+    pub fn prune_unmatched(resource: &mut EventResource, calendar_zone: &Zone) {
         let Some(mut master) = resource.master().cloned() else {
-            return Ok(());
+            return;
         };
         let resolver = resource.resolver();
-        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone).map_err(zone)?
-        else {
-            return Ok(());
+        let Some(form) = SeriesEditor::form_of(&master, &resolver, calendar_zone) else {
+            return;
         };
         // Judge against the rule without exclusions, so an EXDATE still matching an occurrence stays.
         let mut bare = resource.clone();
         let mut bare_master = master.clone();
         bare_master.remove_properties_named("EXDATE");
         bare.set_events(vec![bare_master]);
-        let mut kept: Vec<Timestamp> = Vec::new();
-        for date in SeriesEditor::dates(&master.properties_named("EXDATE"), &resolver, &form)
-            .map_err(zone)?
-        {
-            if SeriesEditor::is_slot(date, &bare, calendar_zone).map_err(zone)? {
-                kept.push(date);
-            }
-        }
+        let kept: Vec<Timestamp> =
+            SeriesEditor::dates(&master.properties_named("EXDATE"), &resolver, &form)
+                .into_iter()
+                .filter(|date| SeriesEditor::is_slot(*date, &bare, calendar_zone))
+                .collect();
         master.remove_properties_named("EXDATE");
         if !kept.is_empty() {
             master.append(form.list_property("EXDATE", &sorted(kept)));
         }
-        let mut overrides: Vec<ICalComponent> = Vec::new();
-        for vevent in resource.overrides() {
-            let Some(slot) =
-                EventReader::recurrence_id_of(vevent, &resolver, calendar_zone).map_err(zone)?
-            else {
-                continue;
-            };
-            if SeriesEditor::is_slot(slot, &bare, calendar_zone).map_err(zone)? {
-                overrides.push(vevent.clone());
-            }
-        }
+        let overrides: Vec<ICalComponent> = resource
+            .overrides()
+            .into_iter()
+            .filter(|vevent| {
+                EventReader::recurrence_id_of(vevent, &resolver, calendar_zone)
+                    .is_some_and(|slot| SeriesEditor::is_slot(slot, &bare, calendar_zone))
+            })
+            .cloned()
+            .collect();
         let mut events = vec![master];
         events.extend(overrides);
         resource.set_events(events);
-        Ok(())
     }
 
     // MARK: Split
@@ -344,18 +311,14 @@ impl SeriesEditor {
         let Some(master) = resource.master() else {
             return Err(WriteError::NotFound);
         };
-        let Some(timing) =
-            EventReader::timing_of(master, &resolver, calendar_zone).map_err(zone)?
-        else {
+        let Some(timing) = EventReader::timing_of(master, &resolver, calendar_zone) else {
             return Err(WriteError::NotFound);
         };
-        let Some(form) = SeriesEditor::form_of(master, &resolver, calendar_zone).map_err(zone)?
-        else {
+        let Some(form) = SeriesEditor::form_of(master, &resolver, calendar_zone) else {
             return Err(WriteError::NotFound);
         };
         let Some(set) =
             EventReader::recurrence_set_of(master, &form.zone, timing.is_all_day, &resolver)
-                .map_err(zone)?
         else {
             return Err(WriteError::NotFound);
         };
@@ -365,7 +328,7 @@ impl SeriesEditor {
             });
         }
         if !(slot > timing.start
-            && SeriesEditor::is_slot_or_override(slot, resource, calendar_zone).map_err(zone)?)
+            && SeriesEditor::is_slot_or_override(slot, resource, calendar_zone))
         {
             return Err(WriteError::NotFound);
         }
@@ -408,8 +371,7 @@ impl SeriesEditor {
             ));
         }
         for name in ["EXDATE", "RDATE"] {
-            let all = SeriesEditor::dates(&master.properties_named(name), &resolver, &form)
-                .map_err(zone)?;
+            let all = SeriesEditor::dates(&master.properties_named(name), &resolver, &form);
             head_master.remove_properties_named(name);
             tail_master.remove_properties_named(name);
             let early: Vec<Timestamp> = all.iter().copied().filter(|d| *d < slot).collect();
@@ -445,9 +407,7 @@ impl SeriesEditor {
         let mut head_overrides: Vec<ICalComponent> = Vec::new();
         let mut tail_overrides: Vec<ICalComponent> = Vec::new();
         for vevent in resource.overrides() {
-            let Some(id) =
-                EventReader::recurrence_id_of(vevent, &resolver, calendar_zone).map_err(zone)?
-            else {
+            let Some(id) = EventReader::recurrence_id_of(vevent, &resolver, calendar_zone) else {
                 continue;
             };
             if id < slot {
@@ -485,45 +445,38 @@ impl SeriesEditor {
         properties: &[&ICalProperty],
         resolver: &TimeZoneResolver,
         form: &Form,
-    ) -> Result<Vec<Timestamp>, ICalError> {
-        let mut dates: Vec<Timestamp> = Vec::new();
-        for value in properties.iter().flat_map(|p| ICalValues::date_values(p)) {
-            if let Some(date) = resolver.date(&value, &form.zone)? {
-                dates.push(date);
-            }
-        }
-        Ok(dates)
+    ) -> Vec<Timestamp> {
+        properties
+            .iter()
+            .flat_map(|p| ICalValues::date_values(p))
+            .filter_map(|value| resolver.date(&value, &form.zone))
+            .collect()
     }
 
     /// Whether `slot` is an occurrence of the master's set (EXDATEs applied).
-    pub(crate) fn is_slot(
-        slot: Timestamp,
-        resource: &EventResource,
-        calendar_zone: &Zone,
-    ) -> Result<bool, ICalError> {
+    pub(crate) fn is_slot(slot: Timestamp, resource: &EventResource, calendar_zone: &Zone) -> bool {
         let resolver = resource.resolver();
         let Some(master) = resource.master() else {
-            return Ok(false);
+            return false;
         };
-        let Some(timing) = EventReader::timing_of(master, &resolver, calendar_zone)? else {
-            return Ok(false);
+        let Some(timing) = EventReader::timing_of(master, &resolver, calendar_zone) else {
+            return false;
         };
         let Some(set) =
-            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)?
+            EventReader::recurrence_set_of(master, &timing.zone, timing.is_all_day, &resolver)
         else {
-            return Ok(false);
+            return false;
         };
-        Ok(set
-            .occurrences(
-                timing.start,
-                0.0,
-                &timing.zone,
-                timing.is_all_day,
-                &DateInterval::new(slot, add_seconds(slot, 1.0)),
-                2,
-            )
-            .starts
-            .contains(&slot))
+        set.occurrences(
+            timing.start,
+            0.0,
+            &timing.zone,
+            timing.is_all_day,
+            &DateInterval::new(slot, add_seconds(slot, 1.0)),
+            2,
+        )
+        .starts
+        .contains(&slot)
     }
 
     /// A slot of the set, or the slot of an existing override (a moved occurrence is still a split point).
@@ -531,25 +484,12 @@ impl SeriesEditor {
         slot: Timestamp,
         resource: &EventResource,
         calendar_zone: &Zone,
-    ) -> Result<bool, ICalError> {
+    ) -> bool {
         let resolver = resource.resolver();
-        if SeriesEditor::is_slot(slot, resource, calendar_zone)? {
-            return Ok(true);
-        }
-        for o in resource.overrides() {
-            if EventReader::recurrence_id_of(o, &resolver, calendar_zone)? == Some(slot) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        SeriesEditor::is_slot(slot, resource, calendar_zone)
+            || resource
+                .overrides()
+                .into_iter()
+                .any(|o| EventReader::recurrence_id_of(o, &resolver, calendar_zone) == Some(slot))
     }
-}
-
-/// A zone-database failure inside a write. `SeriesEditor`'s callers report write failures, so the failure is carried
-/// in that channel rather than dropped: it must not become "not found" or "not an occurrence", which are the answers
-/// the surrounding methods give for a real absence. The failure is unreachable today (the two instant ranges are one,
-/// pinned by `the_instant_range_is_the_zone_database_range`), so this preserves the write's own vocabulary while
-/// keeping the distinction Task 2 will remove the need for.
-fn zone(error: ICalError) -> WriteError {
-    WriteError::Invalid(error.to_string())
 }

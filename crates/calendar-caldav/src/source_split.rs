@@ -18,7 +18,7 @@ use calendar_ical::{
 };
 
 use crate::source::CalDavCalendarSource;
-use crate::source_write::{FetchedResource, PutOutcome, ical_failure, invalid};
+use crate::source_write::{FetchedResource, PutOutcome, invalid};
 
 /// What became of the write that cuts the original series short.
 enum HeadOutcome {
@@ -108,7 +108,6 @@ impl CalDavCalendarSource {
             SeriesEditor::split(&current.resource, slot, &new_uid, calendar_zone, stamp)?;
         let mut tail_master = tail.master().cloned().ok_or(WriteError::NotFound)?;
         let before = EventReader::timing_of(&tail_master, &tail.resolver(), calendar_zone)
-            .map_err(ical_failure)?
             .ok_or(WriteError::NotFound)?;
         // Carried exceptions and exclusions cannot follow a switch between all-day and timed (as in `edit`).
         if let Some(wanted) = &patch.timing
@@ -150,10 +149,10 @@ impl CalDavCalendarSource {
         events.extend(carried);
         tail.set_events(events);
         if delta != 0.0 {
-            SeriesEditor::shift(&mut tail, delta, calendar_zone)?;
+            SeriesEditor::shift(&mut tail, delta, calendar_zone);
         }
         if patch.recurrence != FieldUpdate::Keep {
-            SeriesEditor::prune_unmatched(&mut tail, calendar_zone)?;
+            SeriesEditor::prune_unmatched(&mut tail, calendar_zone);
         }
         if let Some(timing) = &patch.timing
             && let Some(zone) = &timing.time_zone
@@ -162,8 +161,7 @@ impl CalDavCalendarSource {
                 std::slice::from_ref(zone),
                 timing.start,
                 add_seconds(timing.start, 20.0 * 366.0 * 86_400.0),
-            )
-            .map_err(ical_failure)?;
+            );
         }
 
         let truncated: (String, EventResource) = match self

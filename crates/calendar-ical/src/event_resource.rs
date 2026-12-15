@@ -82,14 +82,8 @@ impl EventResource {
         self.calendar.components = components;
     }
 
-    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none). All additions are computed before
-    /// changing the calendar. Zone queries are infallible; the `Result` is retained for API compatibility.
-    pub fn ensure_time_zones(
-        &mut self,
-        zones: &[Zone],
-        start: Timestamp,
-        end: Timestamp,
-    ) -> Result<(), ICalError> {
+    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none).
+    pub fn ensure_time_zones(&mut self, zones: &[Zone], start: Timestamp, end: Timestamp) {
         let present: Vec<String> = self
             .calendar
             .components_named("VTIMEZONE")
@@ -104,15 +98,14 @@ impl EventResource {
                     .property("TZID")
                     .is_some_and(|p| p.value == identifier)
             });
-            if !present.iter().any(|id| id == identifier) && !already_added {
-                // `None` is UTC or GMT, which are written with `Z` and need no `VTIMEZONE`.
-                if let Some(definition) = VTimeZoneWriter::component(zone, start, end)? {
-                    added.push(definition);
-                }
+            if !present.iter().any(|id| id == identifier)
+                && !already_added
+                && let Some(definition) = VTimeZoneWriter::component(zone, start, end)
+            {
+                added.push(definition);
             }
         }
         added.append(&mut self.calendar.components);
         self.calendar.components = added;
-        Ok(())
     }
 }

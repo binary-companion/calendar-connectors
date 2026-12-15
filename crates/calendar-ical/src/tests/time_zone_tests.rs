@@ -37,42 +37,39 @@ fn calendar_of(definition: ICalComponent) -> ICalComponent {
     ICalComponent::new("VCALENDAR", Vec::new(), vec![definition])
 }
 
-/// A zone the resolver chose, or a panic naming the error: these tests assert the zone, and the conversion is total.
-fn chosen(result: Result<Option<Zone>, crate::content_line::ICalError>) -> Option<Zone> {
-    result.expect("the conversion is total")
-}
-
 #[test]
 fn resolves_windows_mozilla_and_custom_zones() {
     let resolver = TimeZoneResolver::new();
     let new_york = zone("America/New_York");
     assert!(same_offsets(
-        chosen(resolver.zone_for("America/New_York")).as_ref(),
+        resolver.zone_for("America/New_York").as_ref(),
         &new_york,
         2026
     ));
     assert!(same_offsets(
-        chosen(resolver.zone_for("Eastern Standard Time")).as_ref(),
+        resolver.zone_for("Eastern Standard Time").as_ref(),
         &new_york,
         2026
     ));
     assert!(same_offsets(
-        chosen(resolver.zone_for("/mozilla.org/20050126_1/America/New_York")).as_ref(),
+        resolver
+            .zone_for("/mozilla.org/20050126_1/America/New_York")
+            .as_ref(),
         &new_york,
         2026
     ));
-    assert_eq!(resolver.zone_for("Nowhere/Special"), Ok(None));
+    assert!(resolver.zone_for("Nowhere/Special").is_none());
 
     // A custom TZID defined only by its VTIMEZONE (generated here from Berlin's rules, then renamed).
     let berlin = zone("Europe/Berlin");
     let mut definition =
-        VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2027, 12, 31))
-            .unwrap()
-            .unwrap();
+        VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2027, 12, 31)).unwrap();
     definition.set(ICalProperty::with_value("TZID", "My Office Zone"));
     let calendar = calendar_of(definition);
     assert!(same_offsets(
-        chosen(TimeZoneResolver::from_calendar(&calendar).zone_for("My Office Zone")).as_ref(),
+        TimeZoneResolver::from_calendar(&calendar)
+            .zone_for("My Office Zone")
+            .as_ref(),
         &berlin,
         2026
     ));
@@ -95,7 +92,7 @@ fn fixed_offset_fallback_for_a_zone_without_daylight_time() {
     );
     let found = TimeZoneResolver::from_calendar(&calendar_of(definition)).zone_for("Custom +0530");
     assert_eq!(
-        chosen(found).map(|z| z.offset_seconds(instant(2026, 7, 1))),
+        found.map(|z| z.offset_seconds(instant(2026, 7, 1))),
         Some(19_800)
     );
 }
@@ -111,7 +108,8 @@ fn x_lic_location_wins() {
         Vec::new(),
     );
     assert_eq!(
-        chosen(TimeZoneResolver::from_calendar(&calendar_of(definition)).zone_for("Weird"))
+        TimeZoneResolver::from_calendar(&calendar_of(definition))
+            .zone_for("Weird")
             .map(|z| z.identifier().to_string())
             .as_deref(),
         Some("Asia/Tokyo")
@@ -128,41 +126,30 @@ fn resolves_values_with_the_right_zone() {
         tzid: Some("Europe/Berlin".to_string()),
     };
     let unzoned = ICalDateValue::Local { local, tzid: None };
-    assert_eq!(
-        resolver.date(&berlin, &floating),
-        Ok(Some(at(1_790_492_400)))
-    );
-    assert_eq!(
-        resolver.date(&unzoned, &floating),
-        Ok(Some(at(1_790_524_800)))
-    );
+    assert_eq!(resolver.date(&berlin, &floating), Some(at(1_790_492_400)));
+    assert_eq!(resolver.date(&unzoned, &floating), Some(at(1_790_524_800)));
     let day = CalendarDate::new(2026, 9, 27);
     assert_eq!(
         resolver.date(&ICalDateValue::Date(day), &floating),
-        Ok(AllDay::start_of_day(&day, &floating))
+        AllDay::start_of_day(&day, &floating)
     );
     assert_eq!(
-        resolver
-            .display_zone(&berlin, &floating)
-            .unwrap()
-            .identifier(),
+        resolver.display_zone(&berlin, &floating).identifier(),
         "Europe/Berlin"
     );
     let utc_identifier = resolver
         .display_zone(&ICalDateValue::Utc(at(0)), &floating)
-        .unwrap()
         .identifier()
         .to_string();
     assert!(utc_identifier == "UTC" || utc_identifier == "GMT");
-    assert_eq!(resolver.display_zone(&unzoned, &floating), Ok(floating));
+    assert_eq!(resolver.display_zone(&unzoned, &floating), floating);
 }
 
 #[test]
 fn vtimezone_covers_every_transition_in_the_range() {
     let new_york = zone("America/New_York");
-    let component = VTimeZoneWriter::component(&new_york, instant(2026, 6, 1), instant(2046, 6, 1))
-        .unwrap()
-        .unwrap();
+    let component =
+        VTimeZoneWriter::component(&new_york, instant(2026, 6, 1), instant(2046, 6, 1)).unwrap();
     assert_eq!(
         component.property("TZID").map(|p| p.value.as_str()),
         Some("America/New_York")
@@ -179,18 +166,17 @@ fn vtimezone_covers_every_transition_in_the_range() {
         daylight[0].property("DTSTART").map(|p| p.value.as_str()),
         Some("20250309T020000")
     );
-    assert_eq!(
-        VTimeZoneWriter::component(&zone("UTC"), instant(2026, 1, 1), instant(2027, 1, 1)),
-        Ok(None)
+    assert!(
+        VTimeZoneWriter::component(&zone("UTC"), instant(2026, 1, 1), instant(2027, 1, 1))
+            .is_none()
     );
 }
 
 #[test]
 fn zone_without_transitions_gets_one_standard_observance() {
     let tokyo = zone("Asia/Tokyo");
-    let component = VTimeZoneWriter::component(&tokyo, instant(2026, 1, 1), instant(2027, 1, 1))
-        .unwrap()
-        .unwrap();
+    let component =
+        VTimeZoneWriter::component(&tokyo, instant(2026, 1, 1), instant(2027, 1, 1)).unwrap();
     let standard = component.components_named("STANDARD");
     assert_eq!(standard.len(), 1);
     assert_eq!(
@@ -207,9 +193,8 @@ fn zone_without_transitions_gets_one_standard_observance() {
 #[test]
 fn zone_lookups_answer_about_the_instant_given_not_the_epoch() {
     let london = zone("Europe/London");
-    let component = VTimeZoneWriter::component(&london, Timestamp::MIN, instant(1860, 1, 1))
-        .unwrap()
-        .unwrap();
+    let component =
+        VTimeZoneWriter::component(&london, Timestamp::MIN, instant(1860, 1, 1)).unwrap();
     let transitions: Vec<&str> = component
         .components_named("STANDARD")
         .into_iter()
@@ -225,15 +210,11 @@ fn zone_lookups_answer_about_the_instant_given_not_the_epoch() {
     );
 }
 
-// Zone queries now consume domain instants directly, so the former conversion-failure injections cannot model a
-// real failure here. The successful answers still need to distinguish no transition from a complete transition list.
 #[test]
 fn writer_includes_the_transition_at_end_but_not_a_later_one() {
     let berlin = zone("Europe/Berlin");
     let end = Timestamp::parse("2027-03-28T01:00:00Z").unwrap();
-    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), end)
-        .unwrap()
-        .unwrap();
+    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), end).unwrap();
     let starts: Vec<_> = written
         .components
         .iter()
@@ -254,9 +235,8 @@ fn writer_includes_the_transition_at_end_but_not_a_later_one() {
 #[test]
 fn writer_caps_the_number_of_observances() {
     let berlin = zone("Europe/Berlin");
-    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2300, 1, 1))
-        .unwrap()
-        .unwrap();
+    let written =
+        VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2300, 1, 1)).unwrap();
     assert_eq!(written.components.len(), 400);
 }
 
@@ -295,8 +275,8 @@ fn resolver_places_custom_daylight_rules() {
     let identifier = "Custom Central European Rules";
     let definition = daylight_definition(identifier);
     let resolver = TimeZoneResolver::from_calendar(&calendar_of(definition));
-    assert_eq!(resolver.zone_for("Nowhere/Special"), Ok(None));
-    let placed = resolver.zone_for(identifier).unwrap().unwrap();
+    assert_eq!(resolver.zone_for("Nowhere/Special"), None);
+    let placed = resolver.zone_for(identifier).unwrap();
     assert_eq!(placed.offset_seconds(instant(2000, 1, 15)), 3600);
     assert_eq!(placed.offset_seconds(instant(2000, 7, 15)), 7200);
     let first = placed.next_transition(instant(2000, 1, 1)).unwrap().at;
@@ -323,7 +303,7 @@ fn ensure_time_zones_adds_each_definition_once_and_preserves_existing_bytes_on_r
     let mut resource = fresh_resource();
     let event = resource.events()[0].clone();
     let zones = [berlin.clone(), Zone::utc(), tokyo, berlin];
-    resource.ensure_time_zones(&zones, start, end).unwrap();
+    resource.ensure_time_zones(&zones, start, end);
     let identifiers: Vec<_> = resource
         .calendar
         .components_named("VTIMEZONE")
@@ -334,6 +314,6 @@ fn ensure_time_zones_adds_each_definition_once_and_preserves_existing_bytes_on_r
     assert_eq!(resource.events(), vec![&event]);
 
     let before_bytes = resource.serialized();
-    resource.ensure_time_zones(&zones, start, end).unwrap();
+    resource.ensure_time_zones(&zones, start, end);
     assert_eq!(resource.serialized(), before_bytes);
 }
