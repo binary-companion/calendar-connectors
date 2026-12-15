@@ -1,5 +1,6 @@
 //! Port of `WriteMapperTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::model::{
     AttendeeRole, Availability, CalendarEvent, Reminder, ReminderAnchor, ReminderTrigger,
@@ -13,7 +14,6 @@ use calendar_core::write::event_draft::{AttendeeDraft, EventDraft, EventTiming};
 use calendar_core::write::event_patch::{AttendeeChanges, EventPatch, FieldUpdate};
 use calendar_core::write::types::{ConferenceChange, EventField, NotifyPolicy, WriteError};
 use calendar_test_support::hand_patch;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::support::{assert_write_error, instant};

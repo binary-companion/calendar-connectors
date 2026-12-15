@@ -5,6 +5,7 @@ use std::future::ready;
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
 use calendar_core::model::{
     Attendee, CalendarDescriptor, CalendarEvent, CalendarPermissions, CalendarService,
@@ -22,7 +23,6 @@ use calendar_core::write::types::{
     WriteError, WriteValidation,
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
-use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 #[derive(Default)]

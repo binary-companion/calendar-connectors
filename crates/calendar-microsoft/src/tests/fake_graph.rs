@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     Connection, CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore,
@@ -18,7 +19,6 @@ use calendar_core::write::writable_source::WritableCalendarSource;
 use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
 use calendar_test_support::fake_transport::{TestNow, json_response};
 use calendar_test_support::writable_source_conformance::WritableSourceConformance;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::support::{calendars_json, graph_error_message, instant_sleeper};

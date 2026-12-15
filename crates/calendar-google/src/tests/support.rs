@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     Connection, CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, SyncStateStore,
@@ -16,15 +17,14 @@ use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::api_client::GoogleApiClient;
 use crate::source::GoogleCalendarSource;
 
-/// An instant from RFC 3339 text, read by `jiff` (independent of the code under test).
+/// An instant from RFC 3339 text, read by the crate's own parser (independent of the code under test).
 pub(super) fn instant(text: &str) -> Timestamp {
-    text.parse().unwrap()
+    Timestamp::parse(text).unwrap()
 }
 
 pub(super) fn ok(value: Value) -> HttpResponse {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::model::CalendarEvent;
 use crate::raw_enum::raw_enum;

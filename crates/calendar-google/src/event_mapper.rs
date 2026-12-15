@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::conference_detector::ConferenceDetector;
 use calendar_core::model::{
@@ -12,7 +13,6 @@ use calendar_core::model::{
 };
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::dtos::{
     GoogleAttendeeDTO, GoogleCalendarListEntryDTO, GoogleConferenceSolution, GoogleEventDTO,
@@ -284,10 +284,13 @@ impl GoogleEventMapper {
             0,
         )
         .ok()?;
-        let utc = civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp();
+        let utc = civil
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .ok()?
+            .timestamp();
         let nanos = utc.as_nanosecond() - i128::from(offset) * 1_000_000_000
             + i128::from(millis) * 1_000_000;
-        Timestamp::from_nanosecond(nanos).ok()
+        Timestamp::from_nanosecond(nanos)
     }
 
     fn attendee(dto: &GoogleAttendeeDTO) -> Attendee {

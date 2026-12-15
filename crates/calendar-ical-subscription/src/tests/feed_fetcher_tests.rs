@@ -139,28 +139,29 @@ async fn other_statuses_are_invalid_responses() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn https_redirects_are_followed_including_relative_ones() {
-    let transport = Arc::new(FakeTransport::new());
-    transport.route("other.example.test", vec![ok(&sample_feed())]);
-    transport.route(
-        "/relative",
-        vec![ok("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")],
-    );
-    transport.route(
-        PRIVATE_PATH,
-        vec![redirect(302, "https://other.example.test/feed.ics")],
-    );
-    let response = fetcher(&transport).fetch(&feed_url(), None).await.unwrap();
-    assert!(body_of(&response).is_some());
-    assert_eq!(transport.requests_matching("other.example.test").len(), 1);
-
-    let relative = Arc::new(FakeTransport::new());
-    relative.route(
-        "/relative",
-        vec![ok("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")],
-    );
-    relative.route(PRIVATE_PATH, vec![redirect(301, "/relative")]);
-    let response = fetcher(&relative).fetch(&feed_url(), None).await.unwrap();
-    assert!(body_of(&response).is_some());
+    for (location, expected) in [
+        (
+            "HTTPS://Other.Example.test/Feed.ics",
+            "HTTPS://Other.Example.test/Feed.ics",
+        ),
+        (
+            "/feed with space?version=2",
+            "https://www.example.test/feed%20with%20space?version=2",
+        ),
+        (
+            "//CDN.Example.test/feed.ics",
+            "https://cdn.example.test/feed.ics",
+        ),
+    ] {
+        let transport = Arc::new(FakeTransport::new());
+        transport.route(PRIVATE_PATH, vec![redirect(302, location)]);
+        transport.route(expected, vec![ok(&sample_feed())]);
+        let response = fetcher(&transport).fetch(&feed_url(), None).await.unwrap();
+        assert!(body_of(&response).is_some());
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 2, "{location}");
+        assert_eq!(requests[1].url.as_str(), expected, "{location}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -191,6 +192,7 @@ async fn a_redirect_to_an_address_with_a_user_name_or_password_is_refused() {
     for location in [
         "https://me:pw@other.example.test/feed.ics",
         "https://me@other.example.test/feed.ics",
+        "//me:pw@other.example.test/feed.ics",
     ] {
         let transport = Arc::new(FakeTransport::new());
         transport.route(PRIVATE_PATH, vec![redirect(302, location)]);

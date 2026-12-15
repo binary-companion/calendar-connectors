@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse};
 use calendar_core::model::CalendarEvent;
@@ -15,7 +16,6 @@ use calendar_core::write::types::{
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
 use calendar_test_support::hand_patch;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::support::{

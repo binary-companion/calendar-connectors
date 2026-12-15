@@ -1,8 +1,8 @@
 //! Replays `vectors/ical/timezones.json` (`TimeZoneResolver.zone(for:)`, `date(_:floating:)`, `displayZone`).
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use serde_json::Value;
 
 use super::{assert_no_failures, vector_cases};

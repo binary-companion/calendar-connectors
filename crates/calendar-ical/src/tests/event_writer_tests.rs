@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil;
 use calendar_core::model::{
@@ -14,7 +15,6 @@ use calendar_core::write::event_draft::{AttendeeDraft, EventDraft, EventTiming};
 use calendar_core::write::event_patch::{AttendeeChanges, FieldUpdate};
 use calendar_core::write::types::{EventField, WriteError};
 use calendar_test_support::hand_patch;
-use jiff::Timestamp;
 
 use super::fixtures::{WEEKLY_SERIES, at, context_named, la, la_time, resource};
 use crate::alarm_mapper::AlarmMapper;

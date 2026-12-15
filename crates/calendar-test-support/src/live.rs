@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{AuthorizationInteraction, CredentialField, OAuthRedirectSession};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
@@ -26,7 +27,6 @@ use calendar_core::source_types::{CalendarSource, SourceError};
 use calendar_core::time::{DateInterval, Now, Sleeper};
 use calendar_core::url_string::UrlString;
 use calendar_core::write::types::{EventRef, NotifyPolicy, RecurrenceScope};
-use jiff::Timestamp;
 
 /// True when the environment variable `name` is `1` (the switch of a live test, for example `TIMETUG_LIVE_GOOGLE`).
 pub fn switch_on(name: &str) -> bool {
@@ -43,7 +43,10 @@ pub fn require_env(name: &str) -> String {
 
 /// The wall clock, for a connector kind.
 pub fn live_now() -> Now {
-    Arc::new(Timestamp::now)
+    Arc::new(|| {
+        Timestamp::from_system_time(std::time::SystemTime::now())
+            .expect("the system clock is inside the instant range")
+    })
 }
 
 /// A sleeper that really waits, for a connector kind.

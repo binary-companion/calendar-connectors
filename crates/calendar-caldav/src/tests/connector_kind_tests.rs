@@ -9,6 +9,7 @@ use calendar_core::connection::{
 };
 use calendar_core::failure::Failure;
 use calendar_core::source_types::SourceError;
+use calendar_core::time::Timestamp;
 
 use super::support::{
     FakeCalDavServer, StubInteraction, fake_home_url, harness_default_zone, instant_sleeper,
@@ -22,7 +23,7 @@ const GOOD: [(&str, &str); 2] = [
 ];
 
 fn now() -> calendar_core::time::Now {
-    Arc::new(|| jiff::Timestamp::UNIX_EPOCH)
+    Arc::new(|| Timestamp::UNIX_EPOCH)
 }
 
 fn icloud(server: &Arc<FakeCalDavServer>) -> ICloudConnectorKind {

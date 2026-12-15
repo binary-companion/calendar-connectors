@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use crate::Timestamp;
 use serde_json::{Value, json};
 
 use super::{assert_no_failures, vector_cases};

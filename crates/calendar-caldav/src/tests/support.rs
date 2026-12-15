@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     AuthorizationInteraction, Connection, CredentialField, CredentialStore,
@@ -17,7 +18,6 @@ use calendar_core::source_types::SourceError;
 use calendar_core::time::{DateInterval, Sleeper, Zone};
 use calendar_core::url_string::UrlString;
 use calendar_test_support::fake_transport::TestNow;
-use jiff::Timestamp;
 
 use crate::account_config::CalDavAccountConfig;
 use crate::dav_url::DavUrl;

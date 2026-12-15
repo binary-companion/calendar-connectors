@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::Connection;
 use calendar_core::diagnostic_log::{
@@ -24,7 +25,6 @@ use calendar_core::source_types::{
 use calendar_core::time::{DateInterval, Now, Zone, seconds_between};
 use calendar_core::url_string::UrlString;
 use calendar_ical::{EventReadContext, EventReader};
-use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::feed_fetcher::{FeedFetcher, FeedResponse, FeedValidators};

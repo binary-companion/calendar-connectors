@@ -6,10 +6,10 @@
 //! sends; [`GraphTime::date`] refuses that one case the way Swift's grapheme counting does, and
 //! `graph_time_never_panics_on_multi_byte_or_short_text` pins that nothing panics.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::civil;
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 
 pub(crate) enum GraphTime {}
 

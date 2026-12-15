@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::diagnostic_log::{
     DiagnosticField, DiagnosticLevel, DiagnosticLog, NullDiagnosticLog,
 };
@@ -11,7 +12,6 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{Now, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 /// What a server said about a version of the feed, sent back on the next request so an unchanged feed costs no body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -260,8 +260,7 @@ impl FeedFetcher {
         if reference.scheme().is_some() {
             return Some(reference);
         }
-        let joined = base.parsed()?.join(location).ok()?;
-        UrlString::parse(joined.as_str())
+        base.resolve_relative(location)
     }
 
     /// The transport's failure, without the link. `SourceError::Network` is the transport's contract, but a message

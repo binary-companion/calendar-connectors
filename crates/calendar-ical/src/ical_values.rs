@@ -1,9 +1,9 @@
 //! Port of `ICalValues.swift`: DATE, DATE-TIME and DURATION values.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::civil;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use crate::component::ICalProperty;
 use crate::content_line::is_whitespace;

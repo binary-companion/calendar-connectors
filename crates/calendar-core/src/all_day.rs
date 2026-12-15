@@ -1,6 +1,6 @@
 //! All-day dates and their canonical instants. Port of `AllDay.swift`.
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::civil::{self, Unit};
 use crate::time::Zone;

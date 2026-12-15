@@ -1,7 +1,8 @@
 # calendar-connectors: Rust API reference
 
-This is the reference for the Rust crates on the `v2` branch (the `2.x` line). The `1.x` line is a Swift package on
-the `1.x` branch; it is described by [behaviour-contract-1x.md](behaviour-contract-1x.md) and is not covered here.
+This reference and its examples describe the Rust API for the planned Connector `3.0.0` release from `main`.
+For the published `2.x` Rust API, use the reference at your release tag. The historical `1.x` Swift package is
+covered by [behaviour-contract-1x.md](behaviour-contract-1x.md), not by this reference.
 For the full item-level reference build the rustdoc: `cargo doc --no-deps --workspace --open`. Every public item
 has documentation, and the build fails (`missing_docs = "deny"`) if one loses it.
 
@@ -27,18 +28,18 @@ It is deliberately small on the outside:
 
 **The crates are not on crates.io**, and nothing in the repository promises that they will be: every crate has
 `publish = false`, and the crate `version` fields read `0.0.0`. The version of the library is the **git tag** of the
-repository. Until a stable `2.0.0` tag exists, the latest tag is the prerelease `2.0.0-alpha.1`. Depend on a tag, one
-line per crate (all crates come from the same repository and the same tag):
+repository. To install the published 2.x line, use a stable 2.x tag such as `2.0.12` and the documentation at
+that tag. The examples below target the 3.0 API, not 2.x. After `3.0.0` is published,
+use these dependency lines:
 
 ```toml
 [dependencies]
-calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.0-alpha.1" }
-calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.0-alpha.1" }
+calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
+calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
 ```
 
-(`cargo` resolved and compiled exactly this pair when this page was written.) Use the same tag for every
-`calendar-*` crate you depend on. Check the repository's tags or releases page for the newest tag; do not depend on a
-branch. `timetug-shared` consumes the library the same way.
+Use the same published tag for every `calendar-*` crate you depend on. Check the repository's releases page for
+tag availability; do not depend on a branch. `timetug-shared` consumes the library the same way.
 
 Requirements: edition 2024 and Rust 1.99.1 or newer (`rust-version`; the repository pins 1.99.1 in
 `rust-toolchain.toml`). There are no cargo features. Dependencies are exact-pinned in the workspace `Cargo.toml`:
@@ -55,7 +56,7 @@ Add only what you need. Dependencies point downward: `calendar-core` depends on 
 
 | Crate | What it is for | Main public items | Depends on |
 |---|---|---|---|
-| `calendar-core` | The model and every seam. Start here. | `model` (`CalendarEvent`, `CalendarDescriptor`, `Attendee`, `Reminder`, `ConferenceInfo`, ...); `source_types` (`CalendarSource`, `PollingCalendarSource`, `SeriesSource`, `SourceError`, `CalendarChange`, `SourceCapabilities`); `connection` (`Connection`, `ConnectorKind`, `ConnectorRegistry`, `CredentialStore`, `SyncStateStore`, `AuthorizationInteraction`, in-memory stores); `http` (`HttpTransport`, `HttpRequest`, `HttpResponse`); `failure` (`Failure`, `Outcome`); `time` (`Zone`, `DateInterval`, `Now`, `Sleeper`); `recurrence` (`RecurrenceRule`, `RecurrenceSet`, `CalendarSeries`); `write` (`EventDraft`, `EventPatch`, `WritableCalendarSource`, `WriteError`); `external_tokens`; `diagnostic_log`; `file_connection_store`, `file_sync_state_store`; `change_monitor` | external crates only |
+| `calendar-core` | The model and every seam. Start here. | `model` (`CalendarEvent`, `CalendarDescriptor`, `Attendee`, `Reminder`, `ConferenceInfo`, ...); `source_types` (`CalendarSource`, `PollingCalendarSource`, `SeriesSource`, `SourceError`, `CalendarChange`, `SourceCapabilities`); `connection` (`Connection`, `ConnectorKind`, `ConnectorRegistry`, `CredentialStore`, `SyncStateStore`, `AuthorizationInteraction`, in-memory stores); `http` (`HttpTransport`, `HttpRequest`, `HttpResponse`); `failure` (`Failure`, `Outcome`); `time` (`Zone`, `ZoneTransition`, `DateInterval`, `Now`, `Sleeper`); `recurrence` (`RecurrenceRule`, `RecurrenceSet`, `CalendarSeries`); `write` (`EventDraft`, `EventPatch`, `WritableCalendarSource`, `WriteError`); `external_tokens`; `diagnostic_log`; `file_connection_store`, `file_sync_state_store`; `change_monitor` | external crates only |
 | `calendar-oauth` | OAuth 2.0 authorization-code flow with PKCE, token refresh, a coalescing access-token cache | `OAuthClient`, `OAuthConfig`, `OAuthTokens`, `AccessTokenProvider`, `ExternalAccessTokenProvider`, `OAuthConnections`, `pkce` | `calendar-core` |
 | `calendar-ical` | iCalendar (RFC 5545): parser and serializer, `VEVENT`/`VALARM` mapping, `VTIMEZONE` reading and writing, series editing | `ICalParser`, `ICalSerializer`, `ICalComponent`, `EventReader`, `EventWriter`, `SeriesEditor`, `TimeZoneResolver`, `VTimeZoneWriter` | `calendar-core` |
 | `calendar-google` | Google Calendar (REST v3) connector, read and write | `GoogleConnectorKind`, `GoogleOAuthConfig`, `GoogleCalendarSource` | `calendar-core`, `calendar-oauth` |
@@ -99,7 +100,7 @@ The provider crates export the kind and the source and keep everything else priv
    `WritableCalendarSource`, with an `EventDraft` or `EventPatch`, a `RecurrenceScope` and a `NotifyPolicy`. A write
    returns the event in the provider's resulting form.
 
-Time is always explicit: instants are `jiff::Timestamp`, zones are `calendar_core::Zone` (a name such as
+Time is always explicit: instants are `calendar_core::Timestamp`, zones are `calendar_core::Zone` (a name such as
 `Europe/Berlin`, or a fixed offset), and all-day events use the canonical form (midnight of the first day in the
 event's zone to midnight after the last day, end exclusive). The library never asks the host for "now"; you pass a
 `Now` closure when you build a kind.
@@ -129,6 +130,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction, ConnectorRegistry, CredentialField, InMemoryCredentialStore,
     InMemorySyncStateStore, OAuthRedirectSession,
@@ -138,7 +140,6 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{DateInterval, Now, Sleeper, Zone};
 use calendar_ical_subscription::ICalSubscriptionKind;
-use jiff::Timestamp;
 
 const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Docs//EN\r\n\
     X-WR-CALNAME:Example meetups\r\nBEGIN:VEVENT\r\nUID:docs-1@example.test\r\nDTSTAMP:20260901T000000Z\r\n\
@@ -194,7 +195,7 @@ impl AuthorizationInteraction for ScriptedSignIn {
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Outcome<()> {
     // The library reads no clock and sleeps only through what the host passes.
-    let now: Now = Arc::new(|| "2026-09-01T12:00:00Z".parse().expect("a valid instant"));
+    let now: Now = Arc::new(|| Timestamp::parse("2026-09-01T12:00:00Z").expect("a valid instant"));
     let sleep: Sleeper = Arc::new(|_seconds| Box::pin(async { Ok(()) }));
     let kind = ICalSubscriptionKind::new(Arc::new(FixedTransport), now, sleep, Zone::utc());
 
@@ -226,12 +227,8 @@ pub async fn main() -> Outcome<()> {
         Arc::new(InMemorySyncStateStore::new()),
     )?;
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
-        "2026-10-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-10-01T00:00:00Z").expect("a valid instant"),
     );
     let events = source.events_in(window).await?;
     assert_eq!(events.len(), 1);
@@ -270,8 +267,8 @@ periods before the window.
 
 use calendar_core::recurrence::rule::RecurrenceRule;
 use calendar_core::recurrence::set::RecurrenceSet;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{DateInterval, Zone};
-use jiff::Timestamp;
 
 /// Runs the example (public so that the crate's test can call it).
 pub fn main() {
@@ -281,10 +278,10 @@ pub fn main() {
     let set = RecurrenceSet::new(vec![rule]);
 
     // The series starts on Tuesday 2026-09-01 09:00 Berlin time (07:00 UTC) and each occurrence lasts an hour.
-    let anchor: Timestamp = "2026-09-01T07:00:00Z".parse().expect("a valid instant");
+    let anchor = Timestamp::parse("2026-09-01T07:00:00Z").expect("a valid instant");
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z".parse().expect("a valid instant"),
-        "2026-09-30T00:00:00Z".parse().expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-09-30T00:00:00Z").expect("a valid instant"),
     );
 
     let expansion = set.occurrences(
@@ -359,6 +356,7 @@ use calendar_core::connection::{AuthorizationMethod, ConnectorRegistry, Platform
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
+use calendar_core::time::Timestamp;
 use calendar_core::time::{Now, Sleeper};
 use calendar_google::{GoogleConnectorKind, GoogleOAuthConfig};
 
@@ -376,7 +374,10 @@ impl HttpTransport for OfflineTransport {
 pub fn main() {
     // The OAuth client id and secret come from the host's own configuration, never from this library.
     let config = GoogleOAuthConfig::new("client-id.example", "client-secret.example");
-    let now: Now = Arc::new(jiff::Timestamp::now);
+    let now: Now = Arc::new(|| {
+        Timestamp::from_system_time(std::time::SystemTime::now())
+            .expect("the system clock is inside the instant range")
+    });
     let sleep: Sleeper = Arc::new(|seconds| {
         Box::pin(async move {
             tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
@@ -467,9 +468,9 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 - **Names.** Rust style: `makeSource` is `make_source`, `ConnectionID` is `ConnectionId`.
 - **Removed seams.** There is no `SHA256Hashing` (the `sha2` crate is used and a golden vector pins the result) and
   no `URLSessionTransport`: the host owns HTTP.
-- **No non-finite times.** `jiff::Timestamp` cannot be NaN or infinite, so `EventTiming::validate` has no finiteness
+- **No non-finite times.** `Timestamp` cannot be NaN or infinite, so `EventTiming::validate` has no finiteness
   check; its other rules are unchanged.
-- **Latest instant.** `jiff::Timestamp` ends on 9999-12-30T22:00:00Z; an event in the last two hours of year 9999
+- **Latest instant.** `Timestamp` ends on 9999-12-30T22:00:00Z; an event in the last two hours of year 9999
   is not representable (the Google mapper drops it).
 - **Time zones.** Zones are `jiff` zones; the zone chosen for a `VTIMEZONE` uses a captured Foundation identifier
   list, so the choice is the same on every platform.
@@ -482,20 +483,29 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 
 ## 10. Versions and the compatibility promise
 
-- **Two lines.** `1.x` is the Swift package on the `1.x` branch (and the tags `1.0.0` to `1.2.1`). `2.x` is this Rust
-  workspace on `v2`; after the cutover it becomes `main`. The line is chosen by the tag you depend on.
-- **Tags.** A version is a git tag `X.Y.Z`; prereleases of the Rust line are `2.0.0-alpha.N`, cut by hand from
-  `v2`. Published tags are immutable. Today only `2.0.0-alpha.1` exists. An alpha makes no stability promise.
-- **From `2.0.0` on (the rule the repository enforces).** Within a major version a release must drop into an
-  existing host with no change to the host: additions are allowed; removing, renaming or retyping a public item,
-  changing a value or a meaning, or modifying a persisted-format fixture needs a new major version
-  (the pull-request label `semver:major`). Breaking changes to this document count as breaking changes.
-- **What is checked automatically today.** The persisted-format fixtures are strictly add-only (CI `compat` job).
-  There is **no automatic Rust API diff yet** (for example `cargo semver-checks`); the repository's `AGENTS.md` says
-  it will be added with the first stable 2.x tag. Until then the promise on the Rust API is enforced by review.
+- **Stable releases.** Rust releases use immutable `X.Y.Z` tags from `main`. Published `2.x` tags remain available;
+  `3.0.0` is planned, not published by this branch. `1.x` tags are the legacy Swift line. The manual `v2` Rust alpha
+  path (for example `2.0.0-alpha.1`) predates stable Rust on `main` and is not the 3.0 release path.
+- **Within a major version.** A release must drop into an existing host with no change to the host: additions are
+  allowed; removing, renaming or retyping a public item, changing a value or a meaning, or modifying a persisted-format
+  fixture needs a new major version (the pull-request label `semver:major`). Breaking changes to this document count
+  as breaking changes.
+- **What CI checks.** The `compat` job checks that persisted-format fixtures are strictly add-only against the highest
+  stable tag reachable from the PR base. The workflow skips that check for `semver:major`; the fixtures remain frozen
+  and the workspace tests still replay them. There is no automatic Rust API diff; review enforces that promise.
 - **The crate `version` fields are `0.0.0` and unrelated to the tag.** Do not infer compatibility from them.
 - **Toolchain.** The pinned toolchain is raised only by a reviewed pull request, together with `timetug-shared`.
   Treat a rise of `rust-version` as something to read in the release notes.
+
+### Breaking changes planned for 3.0
+
+The public time API uses the library's own `Timestamp` and owned `Zone` operations, not Jiff types.
+`UrlString` provides relative URL resolution without exposing the URL parser's type.
+
+> **Timestamp reads:** Connector 3.0 rejects timestamps that resolve to an instant less than one second
+> below `Timestamp::MIN` (`-009999-01-02T01:59:59Z`). Jiff 0.2.42 accepted these inputs only in release
+> builds; debug parsing and named-zone queries could panic. Connector rejects them rather than clamping
+> or shifting them. In-range timestamp encoding and legacy fractional-offset rounding are unchanged.
 
 ## 11. Platforms
 

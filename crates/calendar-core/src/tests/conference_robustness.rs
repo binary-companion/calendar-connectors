@@ -18,7 +18,7 @@ fn probe(text: &str) {
         kept.query_items(),
         kept.user(),
         kept.password(),
-        kept.parsed(),
+        kept.resolve_relative("."),
     );
     let _ = JoinUrlPolicy::is_allowed(&kept);
     let _ = ConferenceDetector::conferences(&[], None, Some(&kept), None);
@@ -34,7 +34,7 @@ fn probe(text: &str) {
             link.query_value("q"),
             link.user(),
             link.password(),
-            link.parsed(),
+            link.resolve_relative("."),
         );
         let _ = ConferenceDetector::provider_of(link);
         let _ = ConferenceDetector::unwrap(text);

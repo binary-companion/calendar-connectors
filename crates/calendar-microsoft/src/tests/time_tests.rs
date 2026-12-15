@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::model::CalendarService;
 use calendar_core::time::Zone;
 use calendar_core::windows_time_zones::WindowsTimeZones;
-use jiff::Timestamp;
 
 use crate::graph_time::GraphTime;
 

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::recurrence::rule::Frequency;
@@ -13,7 +14,6 @@ use calendar_core::source_types::{CalendarSource, SourceError, SyncKind};
 use calendar_core::time::{DateInterval, Zone};
 use calendar_test_support::fake_transport::FakeTransport;
 use calendar_test_support::provided_fields_conformance::ProvidedFieldsConformance;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::support::{

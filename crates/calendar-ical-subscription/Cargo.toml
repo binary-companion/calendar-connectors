@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 calendar-core = { workspace = true }
 calendar-ical = { workspace = true }
-jiff = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 async-trait = { workspace = true }

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::model::{CalendarKind, CalendarProvider, CalendarService, UidScope};
 use calendar_core::source_types::{
@@ -124,14 +125,11 @@ async fn floating_times_use_the_feeds_zone_else_the_default() {
         .await
         .unwrap()
         .remove(0);
-    let at = |zone: &str| {
-        jiff::civil::date(2026, 9, 10)
-            .at(12, 0, 0, 0)
-            .to_zoned(Zone::named(zone).unwrap().as_jiff().clone())
-            .unwrap()
-            .timestamp()
-    };
-    assert_eq!(event.start, at("Asia/Tokyo"));
+    // Noon in Tokyo is 03:00 UTC. Pin the instant independently of the source's civil conversion.
+    assert_eq!(
+        event.start,
+        Timestamp::parse("2026-09-10T03:00:00Z").unwrap()
+    );
 
     let plain = serving(vec![ok(&feed_ics(&[floating], &[]))]);
     let fallback = source_of(&plain)
@@ -139,7 +137,11 @@ async fn floating_times_use_the_feeds_zone_else_the_default() {
         .await
         .unwrap()
         .remove(0);
-    assert_eq!(fallback.start, at("Europe/Berlin"));
+    // Without a hint, noon in the fallback zone (Berlin, UTC+2) is 10:00 UTC.
+    assert_eq!(
+        fallback.start,
+        Timestamp::parse("2026-09-10T10:00:00Z").unwrap()
+    );
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]

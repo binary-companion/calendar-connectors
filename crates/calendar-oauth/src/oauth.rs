@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::UrlString;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{Now, add_seconds};
-use jiff::Timestamp;
 use serde_json::Value;
 
 /// Why a sign-in redirect could not be turned into an authorization code.

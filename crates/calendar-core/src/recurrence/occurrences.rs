@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::is_swift_whitespace;
 use super::set::RecurrenceSet;

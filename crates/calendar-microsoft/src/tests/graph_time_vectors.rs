@@ -1,8 +1,8 @@
 //! Replays `vectors/microsoft/graph-time.json` (Swift `GraphTime.*` at the baseline) through the Rust `GraphTime`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use serde_json::Value;
 
 use super::{assert_no_failures, vector_cases};

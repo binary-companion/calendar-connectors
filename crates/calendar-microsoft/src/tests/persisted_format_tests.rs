@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     Connection, ConnectorKind, InMemoryCredentialStore, InMemorySyncStateStore,
 };
@@ -12,7 +13,6 @@ use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
 use calendar_test_support::fake_external_token_source::FakeExternalTokenSource;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
-use jiff::Timestamp;
 use serde_json::json;
 
 use super::support::{instant_sleeper, ok};

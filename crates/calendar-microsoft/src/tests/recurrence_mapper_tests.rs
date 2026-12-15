@@ -1,12 +1,12 @@
 //! Port of `RecurrenceMapperTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate;
 use calendar_core::recurrence::rule::{
     Frequency, RecurrenceRule, RuleEnd, UnrecognizedPart, Weekday, WeekdayOccurrence,
 };
 use calendar_core::time::Zone;
 use calendar_core::write::types::{EventField, WriteError};
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::dtos::GraphRecurrenceDTO;

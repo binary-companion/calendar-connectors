@@ -1,9 +1,9 @@
 //! Port of `TimeZoneTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use super::fixtures::at;
 use crate::component::{ICalComponent, ICalProperty};
@@ -184,4 +184,136 @@ fn zone_without_transitions_gets_one_standard_observance() {
         Some("+0900")
     );
     assert!(component.components_named("DAYLIGHT").is_empty());
+}
+
+/// A zone-database lookup answers about the instant it was given, never about a substituted one. `Timestamp::MIN` is
+/// far from 1970: Europe/London's first offset change is 1847, and it changes again only after the epoch. If a
+/// conversion to the database's own instant fell back to the epoch, a `VTIMEZONE` written from `Timestamp::MIN` would
+/// skip the 1847 observance and start at the epoch. Pinned here because that fallback read as plausible, not broken.
+#[test]
+fn zone_lookups_answer_about_the_instant_given_not_the_epoch() {
+    let london = zone("Europe/London");
+    let component =
+        VTimeZoneWriter::component(&london, Timestamp::MIN, instant(1860, 1, 1)).unwrap();
+    let transitions: Vec<&str> = component
+        .components_named("STANDARD")
+        .into_iter()
+        .chain(component.components_named("DAYLIGHT"))
+        .filter_map(|o| o.property("DTSTART").map(|p| p.value.as_str()))
+        .collect();
+    // 1847-12-01T00:01:15Z at its pre-change offset.
+    assert!(
+        transitions
+            .iter()
+            .any(|dtstart| dtstart.starts_with("18471201")),
+        "a range from Timestamp::MIN must see the 1847 change, got {transitions:?}"
+    );
+}
+
+#[test]
+fn writer_includes_the_transition_at_end_but_not_a_later_one() {
+    let berlin = zone("Europe/Berlin");
+    let end = Timestamp::parse("2027-03-28T01:00:00Z").unwrap();
+    let written = VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), end).unwrap();
+    let starts: Vec<_> = written
+        .components
+        .iter()
+        .map(|component| component.property("DTSTART").unwrap().value.as_str())
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            "20250330T020000",
+            "20251026T030000",
+            "20260329T020000",
+            "20261025T030000",
+            "20270328T020000"
+        ]
+    );
+}
+
+#[test]
+fn writer_caps_the_number_of_observances() {
+    let berlin = zone("Europe/Berlin");
+    let written =
+        VTimeZoneWriter::component(&berlin, instant(2026, 1, 1), instant(2300, 1, 1)).unwrap();
+    assert_eq!(written.components.len(), 400);
+}
+
+/// A `VTIMEZONE` with daylight rules but no `X-LIC-LOCATION`, so the resolver must place it by matching offsets and
+/// transition months against the zone database: the one path that consults the database while choosing a zone.
+fn daylight_definition(tzid: &str) -> ICalComponent {
+    let standard = ICalComponent::new(
+        "STANDARD",
+        vec![
+            ICalProperty::with_value("DTSTART", "19701025T030000"),
+            ICalProperty::with_value("TZOFFSETFROM", "+0200"),
+            ICalProperty::with_value("TZOFFSETTO", "+0100"),
+            ICalProperty::with_value("RRULE", "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"),
+        ],
+        Vec::new(),
+    );
+    let daylight = ICalComponent::new(
+        "DAYLIGHT",
+        vec![
+            ICalProperty::with_value("DTSTART", "19700329T020000"),
+            ICalProperty::with_value("TZOFFSETFROM", "+0100"),
+            ICalProperty::with_value("TZOFFSETTO", "+0200"),
+            ICalProperty::with_value("RRULE", "FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU"),
+        ],
+        Vec::new(),
+    );
+    ICalComponent::new(
+        "VTIMEZONE",
+        vec![ICalProperty::with_value("TZID", tzid)],
+        vec![standard, daylight],
+    )
+}
+
+#[test]
+fn resolver_places_custom_daylight_rules() {
+    let identifier = "Custom Central European Rules";
+    let definition = daylight_definition(identifier);
+    let resolver = TimeZoneResolver::from_calendar(&calendar_of(definition));
+    assert_eq!(resolver.zone_for("Nowhere/Special"), None);
+    let placed = resolver.zone_for(identifier).unwrap();
+    assert_eq!(placed.offset_seconds(instant(2000, 1, 15)), 3600);
+    assert_eq!(placed.offset_seconds(instant(2000, 7, 15)), 7200);
+    let first = placed.next_transition(instant(2000, 1, 1)).unwrap().at;
+    let second = placed.next_transition(first).unwrap().at;
+    assert_eq!(civil::components(first, &Zone::utc()).month, 3);
+    assert_eq!(civil::components(second, &Zone::utc()).month, 10);
+}
+
+/// An `EventResource` holding one `VEVENT` and no `VTIMEZONE`.
+fn fresh_resource() -> crate::event_resource::EventResource {
+    crate::event_resource::EventResource::new(ICalComponent::new(
+        "VCALENDAR",
+        vec![ICalProperty::with_value("VERSION", "2.0")],
+        vec![ICalComponent::new("VEVENT", Vec::new(), Vec::new())],
+    ))
+    .unwrap()
+}
+
+#[test]
+fn ensure_time_zones_adds_each_definition_once_and_preserves_existing_bytes_on_retry() {
+    let berlin = zone("Europe/Berlin");
+    let tokyo = zone("Asia/Tokyo");
+    let (start, end) = (instant(2026, 1, 1), instant(2027, 1, 1));
+    let mut resource = fresh_resource();
+    let event = resource.events()[0].clone();
+    let zones = [berlin.clone(), Zone::utc(), tokyo, berlin];
+    resource.ensure_time_zones(&zones, start, end);
+    let identifiers: Vec<_> = resource
+        .calendar
+        .components_named("VTIMEZONE")
+        .iter()
+        .map(|component| component.property("TZID").unwrap().value.as_str())
+        .collect();
+    assert_eq!(identifiers, ["Europe/Berlin", "Asia/Tokyo"]);
+    assert_eq!(resource.events(), vec![&event]);
+
+    let before_bytes = resource.serialized();
+    resource.ensure_time_zones(&zones, start, end);
+    assert_eq!(resource.serialized(), before_bytes);
 }

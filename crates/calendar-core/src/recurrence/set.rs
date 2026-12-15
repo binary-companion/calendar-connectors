@@ -1,6 +1,6 @@
 //! A series' repetition: rules, extra and skipped dates. Port of `RecurrenceSet.swift`.
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::rule::RecurrenceRule;
 use super::swift_split;

@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use crate::civil;
 use crate::time::Zone;

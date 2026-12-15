@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::failure::Failure;
 use calendar_core::model::{CalendarDescriptor, CalendarEvent};
@@ -17,7 +18,6 @@ use calendar_core::write::event_draft::EventTiming;
 use calendar_core::write::event_patch::EventPatch;
 use calendar_core::write::patch_merge::PatchMerge;
 use calendar_core::write::types::{EventRef, NotifyPolicy, RecurrenceScope, WriteError};
-use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::api_client::{ApiResult, GraphApiClient, GraphApiError, GraphError};

@@ -10,6 +10,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 /// valid; the host must hold only characters a host can hold (spaces, brackets and bad percent-escapes are
 /// refused); the port must be digits. Anything else, including characters that Foundation would escape in the path,
 /// query or fragment, is accepted.
+///
+/// ```
+/// use calendar_core::UrlString;
+/// let url = UrlString::parse("HTTPS://EXAMPLE.COM/Path").unwrap();
+/// assert_eq!(url.as_str(), "HTTPS://EXAMPLE.COM/Path");
+/// ```
+///
+/// ```compile_fail,E0624
+/// use calendar_core::UrlString;
+/// let url = UrlString::parse("HTTPS://EXAMPLE.COM/Path").unwrap();
+/// let _ = url.parsed();
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UrlString(String);
 
@@ -40,8 +52,19 @@ impl UrlString {
         &self.0
     }
 
+    /// Resolves a nonempty, scheme-less reference against this URL, returning a normalized URL.
+    /// Returns `None` if the reference is invalid or cannot be resolved against this base.
+    /// This only resolves the reference; it does not decide whether the target is safe to follow.
+    pub fn resolve_relative(&self, reference: &str) -> Option<UrlString> {
+        if Self::parse(reference)?.scheme().is_some() {
+            return None;
+        }
+        let joined = self.parsed()?.join(reference).ok()?;
+        Self::parse(joined.as_str())
+    }
+
     /// The link as `url::Url` reads it (normalized); `None` for a relative reference or text `url` refuses.
-    pub fn parsed(&self) -> Option<url::Url> {
+    fn parsed(&self) -> Option<url::Url> {
         url::Url::parse(&self.0).ok()
     }
 

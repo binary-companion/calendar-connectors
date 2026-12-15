@@ -1,8 +1,8 @@
 //! Port of `CalendarTestSupport/AllDayConformance.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::model::CalendarEvent;
-use jiff::Timestamp;
 
 /// Every connector's mapper tests run their all-day fixtures through this so no connector can emit a
 /// provider-native form. An empty result means the event is canonical.

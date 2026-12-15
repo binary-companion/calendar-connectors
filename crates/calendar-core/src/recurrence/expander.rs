@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::rule::{Frequency, RecurrenceRule, RuleEnd, Weekday, WeekdayOccurrence};
 use crate::all_day::{AllDay, CalendarDate};

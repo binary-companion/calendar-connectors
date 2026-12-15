@@ -2,13 +2,11 @@
 //! `DiagnosticLogTests` needs; `calendar-test-support` cannot be a dev-dependency of this crate (its types would be
 //! a second copy of this crate's), so the in-crate tests carry their own copy and Task 6 ports the public one.
 
-use std::sync::Mutex;
-
-use jiff::Timestamp;
-
 use std::collections::BTreeSet;
 use std::fmt::Debug;
+use std::sync::Mutex;
 
+use crate::Timestamp;
 use crate::diagnostic_log::{DiagnosticEvent, DiagnosticLog};
 use crate::failure::Failure;
 use crate::model::Attendee;
@@ -17,7 +15,7 @@ use crate::write::types::{EventField, WriteError};
 
 /// `ISO8601DateFormatter().date(from:)` for the Z-suffixed form the Swift tests use.
 pub(super) fn iso(text: &str) -> Timestamp {
-    text.parse().unwrap()
+    Timestamp::parse(text).unwrap()
 }
 
 /// `TimeZone(identifier:)!`.

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction, ConnectorRegistry, CredentialField, InMemoryCredentialStore,
     InMemorySyncStateStore, OAuthRedirectSession,
@@ -20,7 +21,6 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{DateInterval, Now, Sleeper, Zone};
 use calendar_ical_subscription::ICalSubscriptionKind;
-use jiff::Timestamp;
 
 const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Docs//EN\r\n\
     X-WR-CALNAME:Example meetups\r\nBEGIN:VEVENT\r\nUID:docs-1@example.test\r\nDTSTAMP:20260901T000000Z\r\n\
@@ -76,7 +76,7 @@ impl AuthorizationInteraction for ScriptedSignIn {
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Outcome<()> {
     // The library reads no clock and sleeps only through what the host passes.
-    let now: Now = Arc::new(|| "2026-09-01T12:00:00Z".parse().expect("a valid instant"));
+    let now: Now = Arc::new(|| Timestamp::parse("2026-09-01T12:00:00Z").expect("a valid instant"));
     let sleep: Sleeper = Arc::new(|_seconds| Box::pin(async { Ok(()) }));
     let kind = ICalSubscriptionKind::new(Arc::new(FixedTransport), now, sleep, Zone::utc());
 
@@ -108,12 +108,8 @@ pub async fn main() -> Outcome<()> {
         Arc::new(InMemorySyncStateStore::new()),
     )?;
     let window = DateInterval::new(
-        "2026-09-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
-        "2026-10-01T00:00:00Z"
-            .parse::<Timestamp>()
-            .expect("a valid instant"),
+        Timestamp::parse("2026-09-01T00:00:00Z").expect("a valid instant"),
+        Timestamp::parse("2026-10-01T00:00:00Z").expect("a valid instant"),
     );
     let events = source.events_in(window).await?;
     assert_eq!(events.len(), 1);

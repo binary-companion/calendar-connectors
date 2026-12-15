@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use crate::Timestamp;
 
 use super::{assert_no_failures, vector_cases};
 use crate::civil::{self, Unit};
@@ -146,6 +146,84 @@ fn zone_equality_ordering_hashing_use_identifier() {
     assert!(a < c);
     let set: HashSet<Zone> = [a, b, c].into_iter().collect();
     assert_eq!(set.len(), 2);
+}
+
+/// The two questions `VTIMEZONE` writing asks the zone database, answered through the owned operations on a real
+/// daylight-saving zone, a zone whose history holds an offset change that is not a DST change, and a fixed zone with
+/// no transitions at all. Foundation reports a change of the total offset (Europe/Moscow 2011), so the search must
+/// see those too, not only the daylight flag.
+#[test]
+fn zone_transition_and_dst_queries_answer_foundation_questions() {
+    let new_york = zone("America/New_York");
+    // 2026-03-08 05:00 UTC is midnight EST, before New York's spring-forward jump to 03:00 EDT at 07:00 UTC.
+    let before = ts(1_772_946_000_000);
+    let transition = new_york
+        .next_transition(before)
+        .expect("the search limit covers a year of transitions");
+    assert_eq!(transition.at.as_millisecond(), 1_772_953_200_000);
+    assert_eq!(transition.offset_seconds, -14_400);
+    // The jump is in daylight time: the flag is read from the database's own rule, the Foundation flag.
+    assert!(new_york.is_dst(transition.at));
+    assert!(!new_york.is_dst(before));
+
+    // The autumn change back: the end of daylight time is a transition too, and after it the flag is false.
+    let next = new_york
+        .next_transition(transition.at)
+        .expect("the autumn change is a transition");
+    assert_eq!(next.offset_seconds, -18_000);
+    assert!(!new_york.is_dst(next.at));
+
+    // Moscow moved its standard time in 2011 without any daylight rule: the search for "any change of the total
+    // offset" must not stop at the DST-only transitions of another zone's year.
+    let moscow = zone("Europe/Moscow");
+    let standard_change = ts(1_293_840_000_000); // 2011-01-01, inside the period Moscow kept +03.
+    let change = moscow
+        .next_transition(standard_change)
+        .expect("Moscow's offset changes are transitions");
+    assert_eq!(change.offset_seconds, 14_400);
+
+    // A fixed offset zone answers with no transitions at all, at any instant.
+    let fixed = Zone::fixed(-19_800).expect("a fixed offset within the limit");
+    assert!(fixed.next_transition(ts(0)).is_none());
+    assert!(!fixed.is_dst(ts(0)));
+    assert_eq!(Zone::utc().next_transition(Timestamp::MIN), None);
+
+    // The database is asked about the instant given, including at the very beginning of the range: Europe/London
+    // first changed its offset in 1847, so an answer about 1970 instead would be visibly wrong here.
+    let london = zone("Europe/London");
+    let first = london
+        .next_transition(Timestamp::MIN)
+        .expect("London's first change is in range");
+    assert_eq!(first.at.to_string(), "1847-12-01T00:01:15Z");
+    assert!(first.at < Timestamp::UNIX_EPOCH);
+    // The strict-after rule: a search from the transition itself must name a later one.
+    assert!(
+        london
+            .next_transition(first.at)
+            .expect("London changes again")
+            .at
+            > first.at
+    );
+}
+
+/// The civil fields of an instant as the zone sees them, the query behind `Calendar.dateComponents`.
+#[test]
+fn zone_components_read_the_zone_calendar() {
+    let new_york = zone("America/New_York");
+    // 2026-03-08 12:00 UTC is 08:00 EDT, the Sunday New York springs forward.
+    let fields = new_york.components(ts(1_772_971_200_000));
+    assert_eq!((fields.year, fields.month, fields.day), (2026, 3, 8));
+    assert_eq!((fields.hour, fields.minute, fields.second), (8, 0, 0));
+    assert_eq!(fields.weekday, 1); // Sunday, as Foundation numbers it.
+
+    // Tokyo reads the same instant late in the local day: the zone, not a fixed offset, moves the reading.
+    let tokyo = zone("Asia/Tokyo");
+    let fields = tokyo.components(ts(1_772_971_200_000));
+    assert_eq!((fields.day, fields.hour), (8, 21));
+
+    // The range's ends are asked about themselves, not a substituted epoch.
+    let year = Zone::utc().components(Timestamp::MIN).year;
+    assert_eq!(year, -9999);
 }
 
 #[test]
