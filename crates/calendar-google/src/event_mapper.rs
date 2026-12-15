@@ -284,7 +284,10 @@ impl GoogleEventMapper {
             0,
         )
         .ok()?;
-        let utc = civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp();
+        let utc = civil
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .ok()?
+            .timestamp();
         let nanos = utc.as_nanosecond() - i128::from(offset) * 1_000_000_000
             + i128::from(millis) * 1_000_000;
         Timestamp::from_nanosecond(nanos)

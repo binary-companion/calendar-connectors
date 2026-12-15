@@ -15,7 +15,6 @@ workspace = true
 calendar-core = { workspace = true }
 calendar-ical = { workspace = true }
 quick-xml = { workspace = true }
-jiff = { workspace = true }
 uuid = { workspace = true }
 base64 = { workspace = true }
 async-trait = { workspace = true }

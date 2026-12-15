@@ -8,9 +8,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use jiff::Timestamp as JiffTimestamp;
+use jiff::fmt::temporal::DateTimeParser;
 use jiff::tz::{Offset, TimeZone};
 
 use crate::failure::Outcome;
@@ -132,7 +134,7 @@ impl Timestamp {
     /// The instant an RFC 3339 timestamp string names (an offset other than `Z` resolves to its UTC instant); `None`
     /// for text that is not one.
     pub fn parse(text: &str) -> Option<Timestamp> {
-        text.parse::<JiffTimestamp>().ok().map(Timestamp::from_jiff)
+        parse_instant(text.as_bytes()).ok()
     }
 
     /// The instant `seconds` seconds from this one, rounded to the nearest nanosecond, or [`InstantOutOfRange`] when the
@@ -257,8 +259,51 @@ impl Serialize for Timestamp {
 /// Decoding accepts the same RFC 3339 text the previous `jiff::Timestamp` field accepted.
 impl<'de> Deserialize<'de> for Timestamp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
-        JiffTimestamp::deserialize(deserializer).map(Timestamp::from_jiff)
+        struct TimestampVisitor;
+
+        impl Visitor<'_> for TimestampVisitor {
+            type Value = Timestamp;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a timestamp string")
+            }
+
+            fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Timestamp, E> {
+                parse_instant(value).map_err(E::custom)
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Timestamp, E> {
+                self.visit_bytes(value.as_bytes())
+            }
+        }
+
+        deserializer.deserialize_str(TimestampVisitor)
     }
+}
+
+fn parse_instant(input: &[u8]) -> Result<Timestamp, jiff::Error> {
+    static PARSER: DateTimeParser = DateTimeParser::new();
+
+    // Jiff 1.1 applies fractional UTC offsets exactly; 0.2 rounded them to whole seconds. Keep the
+    // old interpretation on read, including rounding before checking the resulting instant's range.
+    let prefix = input.split(|&b| b == b'[').next().unwrap_or_default();
+    let has_fractional_offset = prefix
+        .splitn(2, |b| matches!(b, b'T' | b't' | b' '))
+        .nth(1)
+        .and_then(|time| time.splitn(2, |b| matches!(b, b'+' | b'-')).nth(1))
+        .is_some_and(|offset| offset.iter().any(|b| matches!(b, b'.' | b',')));
+    let instant = if has_fractional_offset {
+        // Validate the full text, but don't interpret its annotations: the numeric offset alone
+        // names the instant. `Pieces` still rounds numeric offsets as Jiff 0.2 did.
+        let civil = PARSER.parse_datetime(input)?;
+        let offset = PARSER.parse_pieces(prefix)?.offset().ok_or_else(|| {
+            jiff::Error::from_args(format_args!("a timestamp requires a UTC offset"))
+        })?;
+        offset.to_numeric_offset().to_timestamp(civil)?
+    } else {
+        PARSER.parse_timestamp(input)?
+    };
+    Ok(Timestamp::from_jiff(instant))
 }
 
 /// Swift's `Sleeper` (`(Duration) async throws -> Void`) parameters, in seconds. The engine passes one built on its

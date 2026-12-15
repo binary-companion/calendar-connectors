@@ -82,9 +82,8 @@ impl EventResource {
         self.calendar.components = components;
     }
 
-    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none). Every addition is computed before the
-    /// calendar is touched: a zone whose definition could not be written leaves the resource as it was and reports
-    /// the error, rather than being silently left out of a calendar that still names its `TZID`.
+    /// Adds a `VTIMEZONE` for each zone that has none yet (UTC needs none). All additions are computed before
+    /// changing the calendar. Zone queries are infallible; the `Result` is retained for API compatibility.
     pub fn ensure_time_zones(
         &mut self,
         zones: &[Zone],

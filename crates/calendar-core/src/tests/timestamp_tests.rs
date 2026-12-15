@@ -159,6 +159,46 @@ fn display_is_rfc3339_and_parse_is_its_inverse() {
     assert_eq!(Timestamp::parse("2026-03-08T12:34:56"), None);
 }
 
+/// Jiff 0.2.42 rounded fractional UTC offsets to whole seconds, half away from zero.
+#[test]
+fn fractional_offsets_preserve_the_persisted_instant() {
+    for (text, expected, wire) in [
+        (
+            "1970-01-01T00:00:00+00:00:00.499999999",
+            parts(0, 0),
+            "1970-01-01T00:00:00Z",
+        ),
+        (
+            "1970-01-01T00:00:00+00:00:00.5",
+            parts(-1, 0),
+            "1969-12-31T23:59:59Z",
+        ),
+        (
+            "19700101T000000-000000,5[UTC]",
+            parts(1, 0),
+            "1970-01-01T00:00:01Z",
+        ),
+        (
+            "1970-01-01T00:00:00.25+00:00:00.5",
+            parts(0, -750_000_000),
+            "1969-12-31T23:59:59.25Z",
+        ),
+    ] {
+        assert_eq!(Timestamp::parse(text), Some(expected), "{text}");
+        let json = serde_json::to_string(text).unwrap();
+        let decoded: Timestamp = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, expected, "{text}");
+        assert_eq!(
+            serde_json::to_string(&decoded).unwrap(),
+            format!("\"{wire}\"")
+        );
+    }
+    let overflowing_offset = "1970-01-01T00:00:00+25:59:59.5";
+    assert_eq!(Timestamp::parse(overflowing_offset), None);
+    let json = serde_json::to_string(overflowing_offset).unwrap();
+    assert!(serde_json::from_str::<Timestamp>(&json).is_err());
+}
+
 /// The wire form does not change: the newtype encodes exactly as the `jiff::Timestamp` it wraps.
 #[test]
 fn serde_matches_the_jiff_wire_format() {

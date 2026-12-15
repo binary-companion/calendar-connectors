@@ -58,8 +58,8 @@ impl TimeZoneResolver {
     }
 
     /// Swift `zone(for:)`.
-    /// `Ok(None)` when nothing fits (an unknown `TZID`). Transition lookups take domain instants directly and
-    /// cannot fail on a conversion; the existing `Result` signature is retained.
+    /// `Ok(None)` when nothing fits (an unknown `TZID`). Zone queries are infallible; the `Result` is retained for
+    /// API compatibility.
     pub fn zone_for(&self, tzid: &str) -> Result<Option<Zone>, ICalError> {
         if let Some(zone) = zone_by_name(tzid) {
             return Ok(Some(zone));

@@ -3,15 +3,13 @@
 use crate::component::{ICalComponent, ICalParameter, ICalProperty};
 use crate::grapheme::{characters, is, prefix};
 
-/// Error from parsing iCalendar text, or from asking the zone database a question the instant range could not reach.
+/// Error from parsing iCalendar text or an iCalendar operation involving time zones.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ICalError {
     /// The text is not valid iCalendar; the message says what was wrong.
     #[error("malformed: {0}")]
     Malformed(String),
-    /// The zone database could not be asked about an instant, or answered with one outside the crate's range. This is
-    /// a failure of the bridge between the two instants, never the database's answer that a zone has no further
-    /// transitions or that a time is not in daylight time.
+    /// A zone database error. Retained for API compatibility; the built-in zone resolver and writer do not produce it.
     #[error("zone database: {0}")]
     ZoneDatabase(String),
 }
