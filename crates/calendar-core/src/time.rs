@@ -131,8 +131,12 @@ impl Timestamp {
             .map(Timestamp::from_jiff)
     }
 
-    /// The instant an RFC 3339 timestamp string names (an offset other than `Z` resolves to its UTC instant); `None`
-    /// for text that is not one.
+    /// The instant an RFC 3339 timestamp string names (an offset other than `Z` resolves to its UTC instant).
+    /// Returns `None` for invalid text or an instant outside [`Timestamp::MIN`] through [`Timestamp::MAX`].
+    ///
+    /// Release builds of the previous Jiff version (0.2.42) parsed instants less than one second below the documented
+    /// minimum (`-009999-01-02T01:59:59Z`). Debug builds panicked on those inputs, and named-zone queries on those
+    /// instants panicked. Connector 3 rejects that interval rather than silently shifting the instant.
     pub fn parse(text: &str) -> Option<Timestamp> {
         parse_instant(text.as_bytes()).ok()
     }
@@ -249,14 +253,19 @@ impl fmt::Debug for Timestamp {
     }
 }
 
-/// An instant encodes as its RFC 3339 text, exactly as the previous `jiff::Timestamp` field did.
+/// An in-range instant encodes as its RFC 3339 text, retaining the previous `jiff::Timestamp` wire format.
 impl Serialize for Timestamp {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.instant.serialize(serializer)
     }
 }
 
-/// Decoding accepts the same RFC 3339 text the previous `jiff::Timestamp` field accepted.
+/// Decodes RFC 3339 text with the same range checks as [`Timestamp::parse`].
+///
+/// Release builds of the previous Jiff version (0.2.42) decoded instants less than one second below the documented
+/// minimum (`-009999-01-02T01:59:59Z`). Debug builds panicked on those inputs, and named-zone queries on those
+/// instants panicked. Connector 3 returns a deserialization error for that interval rather than silently shifting
+/// the instant.
 impl<'de> Deserialize<'de> for Timestamp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
         struct TimestampVisitor;

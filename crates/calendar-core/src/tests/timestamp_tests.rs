@@ -199,6 +199,51 @@ fn fractional_offsets_preserve_the_persisted_instant() {
     assert!(serde_json::from_str::<Timestamp>(&json).is_err());
 }
 
+// Jiff 0.2.42 release builds accepted these reads even though the instant precedes its documented minimum.
+fn assert_timestamp_read_rejected(input: &str) {
+    assert_eq!(Timestamp::parse(input), None, "{input}");
+    let json = serde_json::to_string(input).unwrap();
+    assert!(serde_json::from_str::<Timestamp>(&json).is_err(), "{input}");
+}
+
+#[test]
+fn timestamp_reads_reject_utc_below_min() {
+    assert_timestamp_read_rejected("-009999-01-02T01:59:58.999999999Z");
+}
+
+#[test]
+fn timestamp_reads_reject_rounded_fractional_offset_below_min() {
+    assert_timestamp_read_rejected("-009999-01-02T01:59:58.999999999-00:00:00.4");
+}
+
+#[test]
+fn timestamp_reads_round_trip_min_and_max() {
+    for (text, bound) in [
+        ("-009999-01-02T01:59:59Z", Timestamp::MIN),
+        ("9999-12-30T22:00:00.999999999Z", Timestamp::MAX),
+    ] {
+        assert_eq!(Timestamp::parse(text), Some(bound), "{text}");
+        let json = serde_json::to_string(text).unwrap();
+        let decoded: Timestamp = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, bound, "{text}");
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), json);
+    }
+}
+
+#[test]
+fn timestamp_reads_still_round_fractional_offset_just_inside_min() {
+    let text = "-009999-01-02T01:59:59.000000001-00:00:00.4";
+    let expected = Timestamp::from_nanosecond(Timestamp::MIN.as_nanosecond() + 1).unwrap();
+    assert_eq!(Timestamp::parse(text), Some(expected));
+    let json = serde_json::to_string(text).unwrap();
+    let decoded: Timestamp = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, expected);
+    assert_eq!(
+        serde_json::to_string(&decoded).unwrap(),
+        "\"-009999-01-02T01:59:59.000000001Z\""
+    );
+}
+
 /// The wire form does not change: the newtype encodes exactly as the `jiff::Timestamp` it wraps.
 #[test]
 fn serde_matches_the_jiff_wire_format() {
