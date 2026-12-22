@@ -179,7 +179,7 @@ token, dispatch = steps
 for step in steps:
     check('continue-on-error' not in step, f"step {step.get('id') or step.get('name')!r} must not set continue-on-error")
 check(token.get('id') == 'app', "the first step must be the token step with id: app")
-check(token.get('uses') == 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510',
+check(token.get('uses') == 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e',
       "the token step must use actions/create-github-app-token pinned to the reviewed SHA")
 check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
                             'private-key': '${{ secrets.BUMP_APP_PRIVATE_KEY }}',
