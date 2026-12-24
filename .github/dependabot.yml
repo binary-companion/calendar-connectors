@@ -11,3 +11,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The calendar-* crates are a git dependency whose published crate version is
+    # 0.0.0, so dependabot misreads the git tag and proposes backwards moves of
+    # Cargo.lock alone. The bump workflow owns that pin; dependabot must stay out.
+    ignore:
+      - dependency-name: 'calendar-*'
+
