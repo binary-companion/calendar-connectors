@@ -27,8 +27,9 @@ It is deliberately small on the outside:
 ## 2. Install
 
 **The crates are not on crates.io**, and nothing in the repository promises that they will be: every crate has
-`publish = false`, and the crate `version` fields read `0.0.0`. The version of the library is the **git tag** of the
-repository. To install the published 2.x line, use a stable 2.x tag such as `2.0.12` and the documentation at
+`publish = false`. The crate `version` fields read `0.0.0` on the branches; the tagged source declares the version of
+its tag in its `version` fields (releases up to `3.0.4` read `0.0.0`). The version of the library is the **git tag** of
+the repository. To install the published 2.x line, use a stable 2.x tag such as `2.0.12` and the documentation at
 that tag. The examples below target the 3.0 API, not 2.x. Use a published 3.0 tag, such as `3.0.4`:
 
 ```toml
@@ -496,7 +497,7 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 - **What CI checks.** The `compat` job checks that persisted-format fixtures are strictly add-only against the highest
   stable tag reachable from the PR base. The workflow skips that check for `semver:major`; the fixtures remain frozen
   and the workspace tests still replay them. There is no automatic Rust API diff; review enforces that promise.
-- **The crate `version` fields are `0.0.0` and unrelated to the tag.** Do not infer compatibility from them.
+- **A tagged release declares its tag as the crate `version`**, after `3.0.4`; earlier tags and the branches read `0.0.0`.
 - **Toolchain.** The pinned toolchain is raised only by a reviewed pull request, together with `timetug-shared`.
   Treat a rise of `rust-version` as something to read in the release notes.
 
