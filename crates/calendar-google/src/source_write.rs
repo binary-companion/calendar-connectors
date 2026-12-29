@@ -133,29 +133,6 @@ impl GoogleCalendarSource {
         items
     }
 
-    /// An empty id would address the events collection itself instead of one event.
-    fn require_event_id(reference: &EventRef) -> ApiResult<()> {
-        if reference.event_id.is_empty() {
-            return Err(invalid("the event id must not be empty"));
-        }
-        Ok(())
-    }
-
-    /// A write result for a series master carries its own id as `series_id` (see `mapped_dto`), so a caller can tell it
-    /// from an occurrence. A single-instance write on it would hit the whole series (Google addresses the master by
-    /// that id), so it is refused; `AllInSeries`, and `ThisAndFollowing` at the master's start, work as usual.
-    fn require_occurrence(reference: &EventRef, scope: RecurrenceScope) -> ApiResult<()> {
-        if scope == RecurrenceScope::ThisInstance
-            && let Some(series) = reference.series_id()
-            && series == reference.event_id
-        {
-            return Err(invalid(
-                "this is a recurring series; use .allInSeries or read the occurrence first",
-            ));
-        }
-        Ok(())
-    }
-
     /// The calendar, provided it exists and the account can write to it.
     async fn writable_calendar(&self, calendar_id: &str) -> ApiResult<CalendarDescriptor> {
         let Some(calendar) = self
@@ -349,8 +326,8 @@ impl GoogleCalendarSource {
         notify: NotifyPolicy,
     ) -> ApiResult<CalendarEvent> {
         WriteValidation::require_writable(&patch.touched_fields(), &self.capabilities())?;
-        Self::require_event_id(reference)?;
-        Self::require_occurrence(reference, scope)?;
+        WriteValidation::require_event_id(reference)?;
+        WriteValidation::require_occurrence(reference, scope)?;
         if scope == RecurrenceScope::ThisInstance
             && reference.series_id().is_some()
             && patch.recurrence != FieldUpdate::Keep
@@ -498,8 +475,8 @@ impl GoogleCalendarSource {
         scope: RecurrenceScope,
         notify: NotifyPolicy,
     ) -> ApiResult<()> {
-        Self::require_event_id(reference)?;
-        Self::require_occurrence(reference, scope)?;
+        WriteValidation::require_event_id(reference)?;
+        WriteValidation::require_occurrence(reference, scope)?;
         let calendar = self.writable_calendar(&reference.calendar_id).await?;
         if scope == RecurrenceScope::ThisAndFollowing && reference.series_id().is_some() {
             self.split_series(reference, &calendar, None, notify)
@@ -531,8 +508,8 @@ impl GoogleCalendarSource {
         if scope == RecurrenceScope::ThisAndFollowing && reference.series_id().is_some() {
             return Err(unsupported(EventField::Attendees));
         }
-        Self::require_event_id(reference)?;
-        Self::require_occurrence(reference, scope)?;
+        WriteValidation::require_event_id(reference)?;
+        WriteValidation::require_occurrence(reference, scope)?;
         // Refuse a response Google cannot store before any request (the attendee list here is only a placeholder).
         let placeholder: Json = [("self".to_string(), Value::Bool(true))]
             .into_iter()

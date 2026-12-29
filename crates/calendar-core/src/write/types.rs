@@ -197,4 +197,33 @@ impl WriteValidation {
             Err(WriteError::Unsupported { fields: missing })
         }
     }
+
+    /// Fails with `Invalid` when `reference.event_id` is empty: an empty id would address the events collection
+    /// itself instead of one event.
+    pub fn require_event_id(reference: &EventRef) -> Result<(), WriteError> {
+        if reference.event_id.is_empty() {
+            return Err(WriteError::Invalid(
+                "the event id must not be empty".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Fails with `Invalid` when a single-instance write addresses a series master: a reference whose `series_id`
+    /// equals its `event_id` (a write result for a series master carries its own id as `series_id`). `AllInSeries`,
+    /// and `ThisAndFollowing` at the master's start, are allowed.
+    pub fn require_occurrence(
+        reference: &EventRef,
+        scope: RecurrenceScope,
+    ) -> Result<(), WriteError> {
+        if scope == RecurrenceScope::ThisInstance
+            && let Some(series) = reference.series_id()
+            && series == reference.event_id
+        {
+            return Err(WriteError::Invalid(
+                "this is a recurring series; use .allInSeries or read the occurrence first".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }

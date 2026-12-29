@@ -5,7 +5,7 @@ use crate::Timestamp;
 use super::support::{at, expect_write_error, fields};
 use crate::model::{CalendarEvent, SeriesInfo};
 use crate::source_types::SourceCapabilities;
-use crate::write::types::{EventField, EventRef, WriteError, WriteValidation};
+use crate::write::types::{EventField, EventRef, RecurrenceScope, WriteError, WriteValidation};
 
 fn event(series: Option<&str>, original: Option<Timestamp>) -> CalendarEvent {
     let mut event = CalendarEvent::new("e1", "cal", "T", at(1000), at(2000));
@@ -64,6 +64,35 @@ fn require_writable_names_every_missing_field() {
             &caps,
         ),
     );
+}
+
+#[test]
+fn require_event_id_rejects_an_empty_id() {
+    assert!(WriteValidation::require_event_id(&EventRef::new("cal", "e1")).is_ok());
+    expect_write_error(
+        WriteError::Invalid("the event id must not be empty".to_string()),
+        WriteValidation::require_event_id(&EventRef::new("cal", "")),
+    );
+}
+
+#[test]
+fn require_occurrence_rejects_a_series_master_only_for_a_single_instance() {
+    let master = EventRef::new("cal", "s1").with_series_id(Some("s1"));
+    expect_write_error(
+        WriteError::Invalid(
+            "this is a recurring series; use .allInSeries or read the occurrence first".to_string(),
+        ),
+        WriteValidation::require_occurrence(&master, RecurrenceScope::ThisInstance),
+    );
+    assert!(WriteValidation::require_occurrence(&master, RecurrenceScope::AllInSeries).is_ok());
+    assert!(
+        WriteValidation::require_occurrence(&master, RecurrenceScope::ThisAndFollowing).is_ok()
+    );
+    let occurrence = EventRef::new("cal", "i1").with_series_id(Some("s1"));
+    assert!(
+        WriteValidation::require_occurrence(&occurrence, RecurrenceScope::ThisInstance).is_ok()
+    );
+    assert!(WriteValidation::require_occurrence(&EventRef::new("cal", "e1"), RecurrenceScope::ThisInstance).is_ok());
 }
 
 #[test]
