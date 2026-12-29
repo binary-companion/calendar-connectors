@@ -1,9 +1,12 @@
 //! Port of `ChangeDetectionTests.swift`.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use calendar_core::connection::CredentialStore;
-use calendar_core::failure::Failure;
+use calendar_core::failure::{Failure, Outcome};
+use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::{
     CalendarChange, CalendarSource, PollingCalendarSource, SourceError,
 };
@@ -163,4 +166,27 @@ async fn switching_the_default_calendar_is_calendars_changed() {
         Some(CalendarChange::CalendarsChanged)
     );
     assert_eq!(source.check_for_changes().await.unwrap(), None);
+}
+
+/// Yields before every request, so two checks interleave unless the source keeps them apart.
+struct Yielding(Arc<dyn HttpTransport>);
+
+#[async_trait]
+impl HttpTransport for Yielding {
+    async fn send(&self, request: HttpRequest) -> Outcome<HttpResponse> {
+        tokio::task::yield_now().await;
+        self.0.send(request).await
+    }
+}
+
+#[tokio::test]
+async fn overlapping_checks_report_a_change_once() {
+    let h = CalDavHarness::new();
+    let source = h.source_via(Arc::new(Yielding(h.server.clone()))).await;
+    source.check_for_changes().await.unwrap();
+    h.server.store("home", "single.ics", &single_ics());
+    let (first, second) = tokio::join!(source.check_for_changes(), source.check_for_changes());
+    assert_eq!(first.unwrap(), events_changed(&["home"]));
+    assert_eq!(second.unwrap(), None);
+    assert_eq!(h.server.requests("REPORT").len(), 1);
 }

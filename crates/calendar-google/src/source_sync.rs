@@ -141,6 +141,7 @@ struct SyncItem {
 #[async_trait]
 impl PollingCalendarSource for GoogleCalendarSource {
     async fn check_for_changes(&self) -> Outcome<Option<CalendarChange>> {
+        let _polling = self.polling.lock().await;
         let calendar_ids: Vec<String> = self
             .calendars()
             .await?

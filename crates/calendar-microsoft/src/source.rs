@@ -96,6 +96,8 @@ pub struct MicrosoftCalendarSource {
     pub(crate) connection: Connection,
     pub(crate) api: GraphApiClient,
     pub(crate) sync_state: Arc<dyn SyncStateStore>,
+    /// Held for a whole `check_for_changes`, so overlapping calls never poll from the same stored position.
+    pub(crate) polling: tokio::sync::Mutex<()>,
     monitor: ChangeMonitor,
     pub(crate) now: Now,
     pub(crate) state: MicrosoftSourceState,
@@ -118,6 +120,7 @@ impl MicrosoftCalendarSource {
             monitor,
             now,
             state: MicrosoftSourceState::default(),
+            polling: Default::default(),
             me: me.clone(),
         })
     }

@@ -442,6 +442,10 @@ authorization codes and subscription links out of their errors and `Debug` outpu
   you pass in (a closure from seconds to a future), so tests can run in zero time and you control the timer.
 - Interior state is guarded by `std` mutexes (a poisoned mutex is recovered, not propagated). The access-token cache
   uses one `tokio::sync::Mutex` held across the refresh request on purpose, so concurrent callers share one refresh.
+- Overlapping `check_for_changes` calls on one Google, Microsoft or CalDAV source run one at a time, so a later call
+  starts from the position the earlier one stored and a change is reported once. A call that waits for a
+  `Retry-After` keeps the later ones waiting too. This does not cover two source objects made for the same connection.
+  Overlapping writes are not serialized: each `create` call makes its own event.
 - There are no global variables and no background threads other than the tasks described above.
 
 ## 8. What a host must supply

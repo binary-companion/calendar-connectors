@@ -175,6 +175,7 @@ impl MicrosoftCalendarSource {
 impl PollingCalendarSource for MicrosoftCalendarSource {
     /// One incremental check. The first call for a calendar takes its baseline and reports nothing.
     async fn check_for_changes(&self) -> Outcome<Option<CalendarChange>> {
+        let _polling = self.polling.lock().await;
         let calendar_ids: Vec<String> = self
             .load_calendars(false)
             .await?

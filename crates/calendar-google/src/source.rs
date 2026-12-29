@@ -53,6 +53,8 @@ pub struct GoogleCalendarSource {
     pub(crate) connection: Connection,
     pub(crate) api: GoogleApiClient,
     pub(crate) sync_state: Arc<dyn SyncStateStore>,
+    /// Held for a whole `check_for_changes`, so overlapping calls never poll from the same stored position.
+    pub(crate) polling: tokio::sync::Mutex<()>,
     monitor: ChangeMonitor,
     pub(crate) calendar_list: CalendarListCache,
     /// `changes()` hands the monitor an `Arc` of this very source (Swift passes `self`).
@@ -74,6 +76,7 @@ impl GoogleCalendarSource {
             sync_state,
             monitor,
             calendar_list: CalendarListCache::default(),
+            polling: Default::default(),
             me: me.clone(),
         })
     }
