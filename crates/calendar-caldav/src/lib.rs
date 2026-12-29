@@ -20,6 +20,8 @@ mod dav_url;
 mod dav_xml;
 mod discovery;
 mod source;
+mod source_edit;
+mod source_resource;
 mod source_series;
 mod source_split;
 mod source_sync;
