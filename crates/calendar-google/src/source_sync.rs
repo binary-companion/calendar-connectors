@@ -100,9 +100,8 @@ impl GoogleCalendarSource {
         match walked {
             Ok(()) => {}
             Err(GoogleError::Api(GoogleApiError::Gone)) => {
-                sync_state
-                    .set_token(None, &self.connection.connection_id, calendar_id)
-                    .await;
+                // The expired token stays until a new one replaces it: a bootstrap that is refused (and skipped) must
+                // find it again next time, or the missed changes would never be reported.
                 self.bootstrap(calendar_id, sync_state).await?;
                 return Ok(true);
             }

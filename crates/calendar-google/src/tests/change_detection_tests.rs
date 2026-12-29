@@ -509,3 +509,34 @@ async fn overlapping_checks_run_one_after_the_other() {
     assert_eq!(slot.lock().unwrap().as_ref().unwrap().peak(), 1);
     assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m3"));
 }
+
+#[tokio::test]
+async fn an_expired_token_whose_rebootstrap_is_skipped_keeps_the_old_token() {
+    for refused in [
+        status(json!({"error": {"code": 404}}), 404),
+        status(
+            json!({"error": {"code": 403, "errors": [{"reason": "forbidden"}]}}),
+            403,
+        ),
+    ] {
+        let h = Harness::with_list(list_json(&["me@x.com"])).await;
+        h.transport
+            .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+        assert_eq!(check(&h).await.unwrap(), None);
+
+        h.transport
+            .route(ME, vec![refused, ok(json!({"nextSyncToken": "m-new"}))]);
+        h.transport.route(
+            "syncToken=m1",
+            vec![
+                status(json!({"error": {"code": 410}}), 410),
+                status(json!({"error": {"code": 410}}), 410),
+            ],
+        );
+        assert_eq!(check(&h).await.unwrap(), None);
+        assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m1"));
+
+        assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+        assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m-new"));
+    }
+}
