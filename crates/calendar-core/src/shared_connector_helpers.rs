@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
 
 use serde::de::DeserializeOwned;
 
@@ -87,6 +89,40 @@ pub fn decode_response<T: DeserializeOwned>(data: &[u8]) -> Outcome<T> {
             short_type_name::<T>()
         )))
     })
+}
+
+/// Runs the futures `jobs` yields with at most `limit` in flight, and returns their results in completion order.
+/// The first failure ends the run and drops what is still in flight; a job that has not started never starts. This is
+/// Swift's task group with a sliding window (`withThrowingTaskGroup` plus `enqueueNext`).
+pub async fn run_bounded<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Outcome<Vec<T>>
+where
+    F: Future<Output = Outcome<T>>,
+{
+    let mut jobs = jobs.into_iter();
+    let mut active: Vec<Pin<Box<F>>> = Vec::new();
+    let mut done: Vec<T> = Vec::new();
+    loop {
+        while active.len() < limit {
+            match jobs.next() {
+                Some(job) => active.push(Box::pin(job)),
+                None => break,
+            }
+        }
+        if active.is_empty() {
+            return Ok(done);
+        }
+        let (index, result) = std::future::poll_fn(|cx| {
+            for (index, job) in active.iter_mut().enumerate() {
+                if let Poll::Ready(result) = job.as_mut().poll(cx) {
+                    return Poll::Ready((index, result));
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+        drop(active.swap_remove(index));
+        done.push(result?);
+    }
 }
 
 /// One incremental check across a connection's calendars. `check_calendar` returns whether that calendar changed; the

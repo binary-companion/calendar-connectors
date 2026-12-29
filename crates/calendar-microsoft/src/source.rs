@@ -3,17 +3,14 @@
 //! writes events. The Swift `extension MicrosoftCalendarSource` files are the `source_*` modules.
 
 use std::collections::BTreeSet;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::task::Poll;
 
 use async_trait::async_trait;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{Connection, SyncStateStore};
 use calendar_core::failure::Outcome;
 use calendar_core::model::{CalendarDescriptor, CalendarEvent};
-use calendar_core::shared_connector_helpers::decode_response;
+use calendar_core::shared_connector_helpers::{decode_response, run_bounded};
 use calendar_core::source_types::{
     CalendarChange, CalendarSource, PollingCalendarSource, ProvidedField, SeriesSource,
     SourceCapabilities, SyncKind,
@@ -91,40 +88,6 @@ impl MicrosoftSourceState {
 
 /// How many calendars `events_in` reads at the same time.
 const CONCURRENT_READS: usize = 4;
-
-/// Runs the futures `jobs` yields with at most `limit` in flight, and returns their results in completion order.
-/// The first failure ends the run and drops what is still in flight; a job that has not started never starts. This is
-/// Swift's task group with a sliding window (`withThrowingTaskGroup` plus `enqueueNext`).
-async fn run_bounded<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Outcome<Vec<T>>
-where
-    F: Future<Output = Outcome<T>>,
-{
-    let mut jobs = jobs.into_iter();
-    let mut active: Vec<Pin<Box<F>>> = Vec::new();
-    let mut done: Vec<T> = Vec::new();
-    loop {
-        while active.len() < limit {
-            match jobs.next() {
-                Some(job) => active.push(Box::pin(job)),
-                None => break,
-            }
-        }
-        if active.is_empty() {
-            return Ok(done);
-        }
-        let (index, result) = std::future::poll_fn(|cx| {
-            for (index, job) in active.iter_mut().enumerate() {
-                if let Poll::Ready(result) = job.as_mut().poll(cx) {
-                    return Poll::Ready((index, result));
-                }
-            }
-            Poll::Pending
-        })
-        .await;
-        drop(active.swap_remove(index));
-        done.push(result?);
-    }
-}
 
 /// One Microsoft account. Built by [`crate::MicrosoftConnectorKind`] or [`crate::MicrosoftBrokeredConnectorKind`];
 /// the polling stream (`changes()`) keeps the source alive while a receiver exists, as the Swift stream keeps the
