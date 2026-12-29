@@ -1,0 +1,29 @@
+# Contributing to calendar-connectors
+
+Thanks for helping improve the portable calendar connector library. Read
+[`AGENTS.md`](AGENTS.md) first: it describes the workspace layout, dependency rules,
+compatibility rules and frozen data.
+
+## Build and test
+
+The toolchain is pinned in `rust-toolchain.toml`.
+
+```sh
+cargo test --workspace --locked
+```
+
+Run the contract and architecture checks from `scripts/ci/` when your change touches
+dependencies, public API or persisted formats. `AGENTS.md` lists the rules for new crates,
+dependency pins and `docs/api.md`.
+
+## Pull requests
+
+- Open pull requests against `main`; do not push directly to `main` or `v2`.
+- Keep each pull request focused, and explain the reason for the change.
+- Add or update tests for behaviour changes. Do not edit files under
+  `fixtures/persisted-formats/` or regenerated vectors.
+- Update `docs/api.md` and its examples when the public API changes.
+- Use the `semver:major` label only when the change requires a major release.
+- All required CI checks must pass before merge.
+
+Licensed under the MIT license. See [`LICENSE`](LICENSE).
