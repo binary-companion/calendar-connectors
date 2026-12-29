@@ -29,6 +29,7 @@ Historically, Rust prereleases such as `2.0.0-alpha.1` were cut by manual dispat
 
 ## Documentation and policies
 
+- [docs/architecture.md](docs/architecture.md): components, actors, data flow and trust boundaries.
 - [SUPPORT.md](SUPPORT.md): supported versions and how to get help.
 - [GOVERNANCE.md](GOVERNANCE.md): roles, responsibilities and access review.
 - [CHANGELOG.md](CHANGELOG.md): functional and security changes in each release.
