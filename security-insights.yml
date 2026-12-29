@@ -53,4 +53,4 @@ repository:
     assessments:
       self:
         comment: |
-          A formal self-assessment has not yet been completed for this repository.
+          Self-assessment completed on 2026-12-29. See https://github.com/binary-companion/calendar-connectors/blob/main/docs/security-assessment.md. No open critical or high findings.

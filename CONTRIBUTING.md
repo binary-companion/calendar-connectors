@@ -24,6 +24,16 @@ dependency pins and `docs/api.md`.
   `fixtures/persisted-formats/` or regenerated vectors.
 - Update `docs/api.md` and its examples when the public API changes.
 - Use the `semver:major` label only when the change requires a major release.
-- All required CI checks must pass before merge.
+- All required CI checks must pass before merge, including the `DCO` check,
+  `sca`, `sast` and the existing CI jobs.
+- Sign off every commit under the Developer Certificate of Origin with
+  `git commit -s`. The `Signed-off-by` line must match the commit author name and
+  email. Do not add a sign-off for another person. The `.github/workflows/dco.yml`
+  check verifies every non-merge commit in a pull request.
+
+Read [GOVERNANCE.md](GOVERNANCE.md) for roles and access policy,
+[SUPPORT.md](SUPPORT.md) for support, and
+[docs/vulnerability-management.md](docs/vulnerability-management.md) for the
+security checks.
 
 Licensed under the MIT license. See [`LICENSE`](LICENSE).

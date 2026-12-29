@@ -27,6 +27,17 @@ Stable releases use `X.Y.Z` tags and GitHub releases from `main`. Ordinary docs-
 
 Historically, Rust prereleases such as `2.0.0-alpha.1` were cut by manual dispatch on `v2`. That separate prerelease path does not notify dependents and is not used for 3.0.
 
+## Documentation and policies
+
+- [SUPPORT.md](SUPPORT.md): supported versions and how to get help.
+- [GOVERNANCE.md](GOVERNANCE.md): roles, responsibilities and access review.
+- [CHANGELOG.md](CHANGELOG.md): functional and security changes in each release.
+- [SECURITY.md](SECURITY.md) and [docs/security-advisories.md](docs/security-advisories.md): reporting and public advisories.
+- [docs/dependency-management.md](docs/dependency-management.md) and [docs/vulnerability-management.md](docs/vulnerability-management.md): dependency and security checks.
+- [docs/release-verification.md](docs/release-verification.md): verifying release checksums and signatures.
+- [docs/threat-model.md](docs/threat-model.md) and [docs/security-assessment.md](docs/security-assessment.md): security analysis.
+- [docs/secrets-management.md](docs/secrets-management.md) and [docs/vex.md](docs/vex.md): secrets policy and VEX records.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). The dependencies are all permissively licensed; [docs/licensing.md](docs/licensing.md) says what that means for a product that links the library, including the MPL-2.0 UniFFI that `timetug-shared` adds.

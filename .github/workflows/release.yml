@@ -82,6 +82,7 @@ jobs:
     environment: publish
     permissions:
       contents: write
+      id-token: write
       pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -138,6 +139,39 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           SHA: ${{ github.sha }}
         run: gh release create "$VERSION" --target "$SHA" --title "$VERSION" --generate-notes
+      - name: Build the source archive and checksum manifest
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          archive="calendar-connectors-${VERSION}.tar.gz"
+          git archive --format=tar.gz --prefix="calendar-connectors-${VERSION}/" -o "dist/${archive}" "$SHA"
+          (cd dist && sha256sum "${archive}" > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Sign the checksum manifest with Sigstore
+        if: steps.version.outputs.version != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+      - name: Sign SHA256SUMS
+        if: steps.version.outputs.version != ''
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - name: Upload the signed source release assets
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release upload "$VERSION" \
+            "dist/calendar-connectors-${VERSION}.tar.gz" \
+            dist/SHA256SUMS \
+            dist/SHA256SUMS.sigstore.json
 
   # Prerelease of the v2 line: the tag goes on the dispatched v2 commit. There is no environment: the publish
   # environment is limited to main, and this job only uses the workflow's own token (contents: write). Whoever can
