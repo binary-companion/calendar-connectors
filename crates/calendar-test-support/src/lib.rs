@@ -15,9 +15,13 @@ pub mod collecting_diagnostic_log;
 pub mod fake_external_token_source;
 pub mod fake_transport;
 pub mod fake_writable_source;
+pub mod in_flight_probe;
+pub mod lcg;
 #[cfg(unix)]
 pub mod live;
+pub mod oauth_redirect;
 pub mod provided_fields_conformance;
+pub mod sleep_recorder;
 pub mod writable_source_conformance;
 
 use calendar_core::write::event_patch::EventPatch;

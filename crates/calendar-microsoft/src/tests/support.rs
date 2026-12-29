@@ -2,7 +2,7 @@
 //! the calendars JSON) and the event builder of `MapperTests.swift`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
@@ -12,6 +12,7 @@ use calendar_core::connection::{
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::time::{DateInterval, Sleeper};
 use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
+use calendar_test_support::sleep_recorder::SleepRecorder;
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
@@ -104,33 +105,6 @@ pub(super) fn graph_event(id: &str, extra: Value) -> Value {
 
 pub(super) fn decode_event(json: Value) -> GraphEventDTO {
     serde_json::from_value(json).unwrap()
-}
-
-/// Swift's `SleepRecorder`: the seconds each sleep was asked for.
-#[derive(Default)]
-pub(super) struct SleepRecorder {
-    durations: Mutex<Vec<f64>>,
-}
-
-impl SleepRecorder {
-    pub(super) fn durations(&self) -> Vec<f64> {
-        self.durations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub(super) fn sleeper(self: &Arc<Self>) -> Sleeper {
-        let recorder = self.clone();
-        Arc::new(move |seconds| {
-            recorder
-                .durations
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(seconds);
-            Box::pin(async { Ok(()) })
-        })
-    }
 }
 
 /// A sleeper that returns at once and records nothing.
