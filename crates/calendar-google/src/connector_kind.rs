@@ -19,8 +19,7 @@ use calendar_core::source_types::{CalendarSource, SourceError};
 use calendar_core::time::{Now, Sleeper};
 use calendar_core::url_string::UrlString;
 use calendar_oauth::{
-    AccessTokenProvider, OAuthClient, OAuthConfig, OAuthConnections, OAuthTokens, RefreshFunction,
-    pkce,
+    AccessTokenProvider, OAuthClient, OAuthConfig, OAuthConnections, RefreshFunction,
 };
 
 use crate::api_client::GoogleApiClient;
@@ -142,19 +141,9 @@ impl GoogleConnectorKind {
         interaction: &dyn AuthorizationInteraction,
     ) -> Outcome<(String, String)> {
         let oauth = self.oauth()?;
-        let session = interaction.begin_oauth_redirect().await?;
-        let exchanged: Outcome<OAuthTokens> = async {
-            let redirect_uri = session.redirect_uri();
-            let verifier = pkce::random_string(64)?;
-            let state = pkce::random_string(32)?;
-            let url = oauth.authorization_url(&redirect_uri, &state, &pkce::challenge(&verifier));
-            let redirect = session.authorize(&url).await?;
-            let code = oauth.authorization_code(&redirect, &state)?;
-            oauth.exchange(&code, &verifier, &redirect_uri).await
-        }
-        .await;
-        session.close().await;
-        let tokens = exchanged?;
+        let tokens = oauth
+            .sign_in(interaction, |redirect| redirect.clone())
+            .await?;
 
         let Some(refresh_token) = tokens.refresh_token.clone() else {
             return Err(Failure::Source(SourceError::InvalidResponse(

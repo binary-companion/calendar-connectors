@@ -6,12 +6,15 @@ use std::sync::Arc;
 
 use calendar_core::Timestamp;
 use calendar_core::UrlString;
+use calendar_core::connection::AuthorizationInteraction;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpTransport};
 use calendar_core::percent_encoding::{encode_query, encode_unreserved};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{Now, add_seconds};
 use serde_json::Value;
+
+use crate::pkce;
 
 /// Why a sign-in redirect could not be turned into an authorization code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -206,6 +209,29 @@ impl OAuthClient {
         // The endpoint was accepted and the query holds only characters a URL accepts; Swift force-unwraps here.
         UrlString::parse(&format!("{base}?{query}{fragment}"))
             .unwrap_or_else(|| self.config.authorization_endpoint.clone())
+    }
+
+    /// Runs the browser sign-in: creates the PKCE verifier and state, builds the authorization URL with the redirect
+    /// URI returned by `transform_redirect`, waits for the redirect, exchanges the code and always closes the
+    /// session. Returns the tokens; the caller decides whether a refresh token is required.
+    pub async fn sign_in(
+        &self,
+        interaction: &dyn AuthorizationInteraction,
+        transform_redirect: impl FnOnce(&UrlString) -> UrlString,
+    ) -> Outcome<OAuthTokens> {
+        let session = interaction.begin_oauth_redirect().await?;
+        let exchanged: Outcome<OAuthTokens> = async {
+            let redirect_uri = transform_redirect(&session.redirect_uri());
+            let verifier = pkce::random_string(64)?;
+            let state = pkce::random_string(32)?;
+            let url = self.authorization_url(&redirect_uri, &state, &pkce::challenge(&verifier));
+            let redirect = session.authorize(&url).await?;
+            let code = self.authorization_code(&redirect, &state)?;
+            self.exchange(&code, &verifier, &redirect_uri).await
+        }
+        .await;
+        session.close().await;
+        exchanged
     }
 
     /// Extracts the authorization code from the redirect URL, validating `state`.
