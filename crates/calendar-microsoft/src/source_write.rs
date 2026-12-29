@@ -262,7 +262,7 @@ impl MicrosoftCalendarSource {
         draft.validate()?;
         WriteValidation::require_writable(&draft.used_fields(), &self.capabilities())?;
         // Build (and so validate) the body before the first request.
-        let body = GraphWriteMapper::create_body(draft)?;
+        let mut body = GraphWriteMapper::create_body(draft)?;
         let calendar = self.writable_calendar(calendar_id).await?;
         if let Some(uid) = draft.uid.as_ref().filter(|uid| !uid.is_empty())
             && let Some(existing) = self.existing_event(uid, &calendar).await?
@@ -271,6 +271,7 @@ impl MicrosoftCalendarSource {
         }
         let zone = self.account_zone(false).await?;
         let url = GraphApiClient::url(&GraphApiClient::calendar_path(calendar_id, "/events"), &[])?;
+        GraphWriteMapper::add_transaction_id(&mut body);
         let data = self
             .api
             .send(

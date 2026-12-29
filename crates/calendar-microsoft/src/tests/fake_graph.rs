@@ -35,6 +35,8 @@ struct State {
     counter: u64,
     /// When set, the next POST to create an event fails with this response (then the fake behaves normally again).
     fail_next_create: Option<HttpResponse>,
+    /// When set, the next POST to create an event stores the event and then fails with this response.
+    fail_after_next_commit: Option<HttpResponse>,
 }
 
 #[derive(Default)]
@@ -54,6 +56,17 @@ impl FakeGraph {
     #[allow(dead_code)]
     pub(super) fn requests(&self) -> Vec<HttpRequest> {
         self.lock().requests.clone()
+    }
+
+    /// The next create stores its event and then answers with `response`, like a commit whose reply timed out.
+    #[allow(dead_code)]
+    pub(super) fn fail_after_next_commit(&self, response: HttpResponse) {
+        self.lock().fail_after_next_commit = Some(response);
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn event_count(&self) -> usize {
+        self.lock().events.len()
     }
 
     fn create(state: &mut State, body: &Json) -> HttpResponse {
@@ -85,6 +98,9 @@ impl FakeGraph {
             ),
         );
         state.events.insert(format!("ev{counter}"), event.clone());
+        if let Some(failure) = state.fail_after_next_commit.take() {
+            return failure;
+        }
         json_response(&Value::Object(event), 201)
     }
 

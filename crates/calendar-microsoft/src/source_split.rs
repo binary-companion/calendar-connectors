@@ -349,10 +349,7 @@ impl MicrosoftCalendarSource {
             &master.attendees(),
             &anchor,
         )?);
-        body.insert(
-            "transactionId".to_string(),
-            Value::String(uuid::Uuid::new_v4().to_string().to_lowercase()),
-        );
+        GraphWriteMapper::add_transaction_id(&mut body);
         Ok(body)
     }
 }
