@@ -20,6 +20,8 @@ use serde::de::DeserializeOwned;
 
 use crate::dtos::{GoogleCalendarListEntryDTO, GoogleCalendarListPageDTO};
 
+pub(crate) use calendar_core::percent_encoding::encode_query as query_encode;
+
 /// Provider-specific outcomes that callers handle; never leaves the `calendar-google` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GoogleApiError {
@@ -126,9 +128,7 @@ impl GoogleApiClient {
     /// ASCII-only allow-list: Swift's `CharacterSet.alphanumerics` also admits non-ASCII letters, which are not valid in
     /// `URLComponents.percentEncodedPath` (setting one traps). Non-ASCII text is percent-encoded as UTF-8.
     pub(crate) fn percent_encode(text: &str) -> String {
-        percent_encode_with(text, |b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-        })
+        calendar_core::percent_encoding::encode_unreserved(text)
     }
 
     /// `tail` is appended as is; the calendar id is percent-encoded, e.g. `/calendars/me%40x.com/events`.
@@ -410,47 +410,4 @@ fn jitter() -> f64 {
     }
     let unit = (u64::from_le_bytes(bytes) >> 11) as f64 / (1u64 << 53) as f64;
     0.5 + unit * 0.5
-}
-
-fn percent_encode_with(text: &str, allowed: impl Fn(u8) -> bool) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(text.len());
-    for &byte in text.as_bytes() {
-        if allowed(byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-        }
-    }
-    out
-}
-
-/// What `URLComponents` leaves unescaped in a query item's name or value (probed on macOS): letters, digits and
-/// `! $ ' ( ) * + , - . / : ; ? @ _ ~`. Everything else, including space, `& = # % < > " [ \ ] ^ \` { | }` and
-/// non-ASCII, is escaped.
-pub(crate) fn query_encode(text: &str) -> String {
-    percent_encode_with(text, |b| {
-        b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'!' | b'$'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'*'
-                    | b'+'
-                    | b','
-                    | b'-'
-                    | b'.'
-                    | b'/'
-                    | b':'
-                    | b';'
-                    | b'?'
-                    | b'@'
-                    | b'_'
-                    | b'~'
-            )
-    })
 }

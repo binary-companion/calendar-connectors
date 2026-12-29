@@ -1,118 +1,21 @@
 //! Port of `ConnectorKindTests.swift`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use async_trait::async_trait;
 use calendar_core::connection::{
-    AuthorizationInteraction, AuthorizationMethod, Connection, ConnectorKind, CredentialField,
-    CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, OAuthRedirectSession,
-    Platform,
+    AuthorizationMethod, Connection, ConnectorKind, CredentialStore, InMemoryCredentialStore,
+    InMemorySyncStateStore, Platform,
 };
-use calendar_core::failure::{Failure, Outcome};
+use calendar_core::failure::Failure;
 use calendar_core::source_types::SourceError;
-use calendar_core::url_string::UrlString;
 use calendar_oauth::{AccessTokenProvider, AuthorizationError};
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
+use calendar_test_support::oauth_redirect::{FakeInteraction, RedirectMode as Mode};
 use serde_json::{Value, json};
 
 use super::support::{instant_sleeper, ok, status};
 use crate::{GoogleConnectorKind, GoogleOAuthConfig};
-
-#[derive(Clone, Copy)]
-enum Mode {
-    Ok,
-    Denied,
-    WrongState,
-}
-
-#[derive(Default)]
-struct SessionRecorder {
-    authorization_urls: Mutex<Vec<UrlString>>,
-    close_count: Mutex<usize>,
-}
-
-impl SessionRecorder {
-    fn urls(&self) -> Vec<UrlString> {
-        self.authorization_urls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn closes(&self) -> usize {
-        *self
-            .close_count
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-struct FakeSession {
-    recorder: Arc<SessionRecorder>,
-    mode: Mode,
-}
-
-#[async_trait]
-impl OAuthRedirectSession for FakeSession {
-    fn redirect_uri(&self) -> UrlString {
-        UrlString::parse("http://127.0.0.1:53211").unwrap()
-    }
-
-    async fn authorize(&self, authorization_url: &UrlString) -> Outcome<UrlString> {
-        self.recorder
-            .authorization_urls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(authorization_url.clone());
-        let state = authorization_url.query_value("state").unwrap();
-        let text = match self.mode {
-            Mode::Ok => format!("http://127.0.0.1:53211/?code=the-code&state={state}"),
-            Mode::Denied => format!("http://127.0.0.1:53211/?error=access_denied&state={state}"),
-            Mode::WrongState => "http://127.0.0.1:53211/?code=x&state=nope".to_string(),
-        };
-        Ok(UrlString::parse(&text).unwrap())
-    }
-
-    async fn close(&self) {
-        *self
-            .recorder
-            .close_count
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) += 1;
-    }
-}
-
-struct FakeInteraction {
-    recorder: Arc<SessionRecorder>,
-    mode: Mode,
-}
-
-impl FakeInteraction {
-    fn new(mode: Mode) -> FakeInteraction {
-        FakeInteraction {
-            recorder: Arc::new(SessionRecorder::default()),
-            mode,
-        }
-    }
-}
-
-#[async_trait]
-impl AuthorizationInteraction for FakeInteraction {
-    async fn begin_oauth_redirect(&self) -> Outcome<Box<dyn OAuthRedirectSession>> {
-        Ok(Box::new(FakeSession {
-            recorder: self.recorder.clone(),
-            mode: self.mode,
-        }))
-    }
-
-    async fn prompt_credentials(
-        &self,
-        _fields: &[CredentialField],
-    ) -> Outcome<BTreeMap<String, String>> {
-        Ok(BTreeMap::new())
-    }
-}
 
 fn kind(transport: &Arc<FakeTransport>) -> GoogleConnectorKind {
     GoogleConnectorKind::new(

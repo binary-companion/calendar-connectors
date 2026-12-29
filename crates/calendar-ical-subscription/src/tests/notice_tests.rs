@@ -15,7 +15,8 @@ use super::fixtures::{
     vevent, weekly_walk,
 };
 use crate::feed_parser::{FeedParser, UnreadableRule};
-use crate::source::{FeedState, ICalSubscriptionSource};
+use crate::source::ICalSubscriptionSource;
+use crate::state::FeedState;
 
 fn source(
     transport: &Arc<FakeTransport>,

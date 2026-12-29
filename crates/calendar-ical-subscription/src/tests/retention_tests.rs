@@ -12,7 +12,7 @@ use calendar_core::time::DateInterval;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
 
 use super::fixtures::{
-    PRIVATE_PATH, StubInteraction, feed, feed_changed, feed_url, immediate_sleeper, ok, ok_with,
+    PRIVATE_PATH, StubInteraction, feed, feed_changed, feed_url, instant_sleeper, ok, ok_with,
     pacific, pt, source_settings, status, vevent,
 };
 use crate::kind::ICalSubscriptionKind;
@@ -257,7 +257,7 @@ async fn a_feed_with_everything_outside_the_window_is_a_valid_sign_in_and_the_ki
     let kind = ICalSubscriptionKind::new(
         transport.clone(),
         TestNow::default().provider(),
-        immediate_sleeper(),
+        instant_sleeper(),
         pacific(),
     )
     .with_retention(window());

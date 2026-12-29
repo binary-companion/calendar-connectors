@@ -6,25 +6,13 @@ use calendar_core::failure::Failure;
 use calendar_core::http::HttpResponse;
 use calendar_core::source_types::SourceError;
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
+use calendar_test_support::lcg::Lcg;
 
 use super::url;
 use crate::oauth::{OAuthClient, OAuthConfig, parse_token_response};
 
-/// A fixed-seed linear congruential generator (conventions section 9).
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        self.0 >> 33
-    }
-
-    fn bytes(&mut self, length: usize) -> Vec<u8> {
-        (0..length).map(|_| self.next() as u8).collect()
-    }
+fn random_bytes(rng: &mut Lcg, length: usize) -> Vec<u8> {
+    (0..length).map(|_| rng.next_value() as u8).collect()
 }
 
 const SAMPLE: &str = r#"{"access_token":"ya29.sample-token","expires_in":3599,"refresh_token":"1//sample-refresh","scope":"https://www.googleapis.com/auth/calendar.readonly","token_type":"Bearer","id_token":"eyJ.sample.sig"}"#;
@@ -40,14 +28,14 @@ fn the_decoder_reads_the_sample() {
 
 #[test]
 fn the_decoder_survives_random_bytes_and_truncated_samples() {
-    let mut rng = Lcg(0x5EED_0A07);
+    let mut rng = Lcg::new(0x5EED_0A07);
     for i in 0..2000 {
-        let length = (rng.next() % 300) as usize;
-        let bytes = rng.bytes(length);
+        let length = rng.below(300);
+        let bytes = random_bytes(&mut rng, length);
         let _ = parse_token_response(&bytes);
         // Random bytes that start like JSON reach deeper into the parser.
         let mut shaped = br#"{"access_token":""#.to_vec();
-        shaped.extend(rng.bytes(i % 40));
+        shaped.extend(random_bytes(&mut rng, i % 40));
         let _ = parse_token_response(&shaped);
     }
     let sample = SAMPLE.as_bytes();
@@ -68,15 +56,15 @@ fn the_decoder_survives_random_bytes_and_truncated_samples() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_client_turns_any_body_into_a_token_or_a_source_error() {
-    let mut rng = Lcg(0xC0FF_EE11);
+    let mut rng = Lcg::new(0xC0FF_EE11);
     let now = TestNow::default();
     for i in 0..300 {
         let transport = Arc::new(FakeTransport::new());
-        let length = (rng.next() % 200) as usize;
+        let length = rng.below(200);
         let body = if i % 3 == 0 {
             SAMPLE.as_bytes()[..(length % SAMPLE.len())].to_vec()
         } else {
-            rng.bytes(length)
+            random_bytes(&mut rng, length)
         };
         let status = [200, 400, 401, 500, 502][i % 5];
         transport.route(

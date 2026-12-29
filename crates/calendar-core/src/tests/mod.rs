@@ -18,6 +18,7 @@ mod http_tests;
 mod json_helpers;
 mod model_tests;
 mod patch_merge_tests;
+mod percent_encoding_tests;
 mod persisted_format_tests;
 mod recurrence_robustness;
 mod recurrence_rule_tests;

@@ -1,18 +1,15 @@
 //! Port of `SourceTests.swift`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use calendar_core::Timestamp;
-use calendar_core::failure::{Failure, Outcome};
-use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
+use calendar_core::failure::Failure;
 use calendar_core::recurrence::rule::Frequency;
 use calendar_core::source_types::ProvidedField;
 use calendar_core::source_types::{CalendarSource, SourceError, SyncKind};
 use calendar_core::time::{DateInterval, Zone};
-use calendar_test_support::fake_transport::FakeTransport;
+use calendar_test_support::in_flight_probe::InFlightProbe;
 use calendar_test_support::provided_fields_conformance::ProvidedFieldsConformance;
 use serde_json::{Value, json};
 
@@ -24,51 +21,6 @@ fn source_failure(error: SourceError) -> Failure {
     Failure::Source(error)
 }
 
-/// Swift's `GoogleReadProbe`: delays every events request and records how many are in flight.
-struct ReadProbe {
-    base: Arc<FakeTransport>,
-    delay: Duration,
-    active: AtomicUsize,
-    peak: AtomicUsize,
-    started: AtomicUsize,
-}
-
-impl ReadProbe {
-    fn new(base: Arc<FakeTransport>, delay: Duration) -> ReadProbe {
-        ReadProbe {
-            base,
-            delay,
-            active: AtomicUsize::new(0),
-            peak: AtomicUsize::new(0),
-            started: AtomicUsize::new(0),
-        }
-    }
-}
-
-/// Swift's `defer { active -= 1 }`: also runs when the request is dropped (cancelled).
-struct InFlight<'a>(&'a AtomicUsize);
-
-impl Drop for InFlight<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-#[async_trait]
-impl HttpTransport for ReadProbe {
-    async fn send(&self, request: HttpRequest) -> Outcome<HttpResponse> {
-        if !request.url.path().contains("/events") {
-            return self.base.send(request).await;
-        }
-        let now_active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-        let _in_flight = InFlight(&self.active);
-        self.started.fetch_add(1, Ordering::SeqCst);
-        self.peak.fetch_max(now_active, Ordering::SeqCst);
-        tokio::time::sleep(self.delay).await;
-        self.base.send(request).await
-    }
-}
-
 fn twenty_ids() -> Vec<String> {
     (0..20).map(|i| format!("cal{i}")).collect()
 }
@@ -77,12 +29,12 @@ fn as_strs(ids: &[String]) -> Vec<&str> {
     ids.iter().map(String::as_str).collect()
 }
 
-async fn probed(delay: Duration) -> (Harness, Arc<ReadProbe>, Vec<String>) {
+async fn probed(delay: Duration) -> (Harness, Arc<InFlightProbe>, Vec<String>) {
     let ids = twenty_ids();
-    let slot: Arc<Mutex<Option<Arc<ReadProbe>>>> = Arc::new(Mutex::new(None));
+    let slot: Arc<Mutex<Option<Arc<InFlightProbe>>>> = Arc::new(Mutex::new(None));
     let captured = slot.clone();
     let h = Harness::wrapped(list_json(&as_strs(&ids)), move |base| {
-        let probe = Arc::new(ReadProbe::new(base, delay));
+        let probe = Arc::new(InFlightProbe::new(base, delay, "/events"));
         *captured.lock().unwrap_or_else(PoisonError::into_inner) = Some(probe.clone());
         probe
     })
@@ -97,15 +49,15 @@ async fn cancelling_google_fetch_does_not_start_queued_calendar_reads() {
     let source = h.source.clone();
     let fetch = tokio::spawn(async move { source.events_in(one_hour_window()).await });
     for _ in 0..100 {
-        if probe.started.load(Ordering::SeqCst) == 4 {
+        if probe.started() == 4 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(probe.started.load(Ordering::SeqCst), 4);
+    assert_eq!(probe.started(), 4);
     fetch.abort();
     assert!(fetch.await.unwrap_err().is_cancelled());
-    assert_eq!(probe.started.load(Ordering::SeqCst), 4);
+    assert_eq!(probe.started(), 4);
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -120,7 +72,7 @@ async fn twenty_google_calendars_never_have_more_than_four_active_event_reads() 
         );
     }
     let events = h.source.events_in(one_hour_window()).await.unwrap();
-    assert!(probe.peak.load(Ordering::SeqCst) <= 4);
+    assert!(probe.peak() <= 4);
     let mut expected: Vec<String> = (0..ids.len()).map(|i| format!("e{i}")).collect();
     expected.sort();
     assert_eq!(

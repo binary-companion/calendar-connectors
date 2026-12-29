@@ -2,10 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Mutex, PoisonError};
+use std::task::Poll;
 
+use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 
-use crate::connection::SyncStateStore;
+use crate::connection::{SyncStateStore, SyncStateUpdate};
 use crate::failure::{Failure, Outcome};
 use crate::model::{Attendee, Participation, ResponseStatus};
 use crate::source_types::{CalendarChange, SourceError};
@@ -87,6 +91,134 @@ pub fn decode_response<T: DeserializeOwned>(data: &[u8]) -> Outcome<T> {
             short_type_name::<T>()
         )))
     })
+}
+
+/// A per-poll view of a [`SyncStateStore`] that holds writes in memory until [`flush`](PendingSyncState::flush) consumes
+/// it.
+///
+/// Reads see pending writes and deletions first. Discard the view to leave the underlying store unchanged after a
+/// failed poll. Wrap a durable store, not another pending view: flushing moves updates one level only.
+pub struct PendingSyncState<'a> {
+    base: &'a dyn SyncStateStore,
+    pending: Mutex<Vec<SyncStateUpdate>>,
+}
+
+impl<'a> PendingSyncState<'a> {
+    /// Creates an empty pending view over `sync_state`.
+    pub fn new(sync_state: &'a dyn SyncStateStore) -> PendingSyncState<'a> {
+        PendingSyncState {
+            base: sync_state,
+            pending: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Consumes the view and sends every pending operation to the underlying store as one batch, in the order it
+    /// was recorded.
+    ///
+    /// Returns a store write failure unchanged. Stores that override [`SyncStateStore::apply_updates`] commit all
+    /// updates or none; the trait's compatibility default applies them one by one and cannot report failure.
+    pub async fn flush(self) -> Outcome<()> {
+        let pending = self
+            .pending
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.base.apply_updates(&pending).await
+    }
+
+    /// `Some` when a pending operation determines the answer, `None` when the base store must be read.
+    fn pending_token(&self, connection_id: &str, scope: &str) -> Option<Option<String>> {
+        let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        for write in pending.iter().rev() {
+            match write {
+                SyncStateUpdate::RemoveAll {
+                    connection_id: cleared,
+                } if cleared == connection_id => {
+                    return Some(None);
+                }
+                SyncStateUpdate::SetToken {
+                    connection_id: written_connection,
+                    scope: written_scope,
+                    token,
+                } if written_connection == connection_id && written_scope == scope => {
+                    return Some(token.clone());
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+#[async_trait]
+impl SyncStateStore for PendingSyncState<'_> {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        if let Some(pending) = self.pending_token(connection_id, scope) {
+            return pending;
+        }
+        self.base.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(SyncStateUpdate::SetToken {
+                connection_id: connection_id.to_string(),
+                scope: scope.to_string(),
+                token: token.map(str::to_string),
+            });
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(SyncStateUpdate::RemoveAll {
+                connection_id: connection_id.to_string(),
+            });
+    }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(updates);
+        Ok(())
+    }
+}
+
+/// Runs the futures `jobs` yields with at most `limit` in flight, and returns their results in completion order.
+/// The first failure ends the run and drops what is still in flight; a job that has not started never starts. This is
+/// Swift's task group with a sliding window (`withThrowingTaskGroup` plus `enqueueNext`).
+pub async fn run_bounded<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Outcome<Vec<T>>
+where
+    F: Future<Output = Outcome<T>>,
+{
+    let mut jobs = jobs.into_iter();
+    let mut active: Vec<Pin<Box<F>>> = Vec::new();
+    let mut done: Vec<T> = Vec::new();
+    loop {
+        while active.len() < limit {
+            match jobs.next() {
+                Some(job) => active.push(Box::pin(job)),
+                None => break,
+            }
+        }
+        if active.is_empty() {
+            return Ok(done);
+        }
+        let (index, result) = std::future::poll_fn(|cx| {
+            for (index, job) in active.iter_mut().enumerate() {
+                if let Poll::Ready(result) = job.as_mut().poll(cx) {
+                    return Poll::Ready((index, result));
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+        drop(active.swap_remove(index));
+        done.push(result?);
+    }
 }
 
 /// One incremental check across a connection's calendars. `check_calendar` returns whether that calendar changed; the

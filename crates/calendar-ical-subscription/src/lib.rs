@@ -16,6 +16,7 @@ mod feed_parser;
 mod kind;
 mod retention_window;
 mod source;
+mod state;
 
 pub use kind::ICalSubscriptionKind;
 pub use retention_window::RetentionWindow;

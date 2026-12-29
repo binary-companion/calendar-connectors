@@ -15,9 +15,10 @@ use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::model::CalendarProvider;
 use calendar_core::source_types::SourceError;
-use calendar_core::time::{DateInterval, Sleeper, Zone};
+use calendar_core::time::{DateInterval, Zone};
 use calendar_core::url_string::UrlString;
 use calendar_test_support::fake_transport::TestNow;
+pub(crate) use calendar_test_support::sleep_recorder::instant_sleeper;
 
 use crate::account_config::CalDavAccountConfig;
 use crate::dav_url::DavUrl;
@@ -825,11 +826,6 @@ pub(crate) struct CalDavHarness {
     pub sync: Arc<InMemorySyncStateStore>,
     pub uuids: Arc<UuidSequence>,
     pub now: TestNow,
-}
-
-/// A sleeper that returns at once (Swift's `{ _ in }`). The polling tests need no real time.
-pub(crate) fn instant_sleeper() -> Sleeper {
-    Arc::new(|_seconds| Box::pin(async { Ok(()) }))
 }
 
 impl CalDavHarness {

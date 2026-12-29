@@ -5,29 +5,13 @@
 use std::collections::BTreeSet;
 
 use calendar_core::time::{DateInterval, Zone};
+use calendar_test_support::lcg::Lcg;
 
 use super::fixtures::{WEEKLY_SERIES, la, la_time};
 use crate::content_line::ICalParser;
 use crate::event_reader::{EventReadContext, EventReader};
 use crate::event_resource::EventResource;
 use crate::series_editor::SeriesEditor;
-
-/// The generator the vector exporter uses (conventions section 9), so the cases are the same on every machine.
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
-    }
-}
 
 /// Pieces that make damaged samples interesting: separators, digits, date and duration letters, escapes, non-ASCII.
 const PIECES: &[&str] = &[
@@ -125,7 +109,7 @@ fn parse_and_exercise(bytes: &[u8]) -> bool {
 
 #[test]
 fn random_bytes_never_panic() {
-    let mut rng = Lcg(0x1CA1_C0DE_0008);
+    let mut rng = Lcg::new(0x1CA1_C0DE_0008);
     for _ in 0..2000 {
         let length = rng.below(400);
         let bytes: Vec<u8> = (0..length)
@@ -159,7 +143,7 @@ fn truncated_samples_never_panic() {
 
 #[test]
 fn damaged_samples_never_panic() {
-    let mut rng = Lcg(0x1CA1_C0DE_0009);
+    let mut rng = Lcg::new(0x1CA1_C0DE_0009);
     let original = WEEKLY_SERIES.replace('\n', "\r\n");
     let mut parsed = 0;
     for _ in 0..2000 {

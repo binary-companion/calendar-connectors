@@ -9,7 +9,7 @@ use calendar_core::failure::Failure;
 use calendar_core::source_types::{CalendarChange, CalendarSource, SourceError};
 use serde_json::json;
 
-use super::support::{Harness, list_json, ok, status};
+use super::support::{FailingSyncStateStore, Harness, list_json, ok, status};
 
 const ME: &str = "calendars/me%40x.com/events";
 const TEAM: &str = "calendars/team%40group.calendar.google.com/events";
@@ -118,6 +118,41 @@ async fn unchanged_poll_reports_nothing_and_advances_the_token() {
     let url = poll.url.as_str();
     assert!(url.contains("showDeleted=true") && url.contains("maxResults=250"));
     assert!(!url.contains("timeMin") && !url.contains("timeMax"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_still_delivers_the_change_and_the_next_poll_repeats_it() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = Harness::with_sync_store(list_json(&["me@x.com"]), sync.clone(), failing.clone()).await;
+    bootstrap_routes(&h);
+    assert_eq!(check(&h).await.unwrap(), None);
+    failing.set_failing(true);
+    h.transport.route(
+        "syncToken=m1",
+        vec![ok(json!({"items": [{"id": "e9"}], "nextSyncToken": "m2"}))],
+    );
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(token(&sync, "me@x.com").await.as_deref(), Some("m1"));
+    assert_eq!(
+        token(&sync, "_calendars").await.as_deref(),
+        Some("me@x.com")
+    );
+    failing.set_failing(false);
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(token(&sync, "me@x.com").await.as_deref(), Some("m2"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_with_nothing_to_deliver_is_reported() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = Harness::with_sync_store(list_json(&["me@x.com"]), sync.clone(), failing.clone()).await;
+    bootstrap_routes(&h);
+    failing.set_failing(true);
+    let result = check(&h).await;
+    assert!(matches!(result, Err(Failure::Host(_))), "{result:?}");
+    assert_eq!(token(&sync, "me@x.com").await, None);
 }
 
 #[tokio::test]
@@ -308,4 +343,134 @@ async fn a_poll_item_that_cannot_be_parsed_still_counts_as_a_change_and_advances
     );
     assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
     assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m2"));
+}
+
+#[tokio::test]
+async fn a_failed_poll_does_not_advance_another_calendar_and_reports_its_change_once() {
+    let h = Harness::new().await;
+    bootstrap_routes(&h);
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    h.transport.route(
+        "syncToken=m1",
+        vec![ok(json!({"items": [{"id": "e1"}], "nextSyncToken": "m2"}))],
+    );
+    h.transport
+        .route("syncToken=t1", vec![status(json!({}), 503)]);
+    assert_eq!(
+        check(&h).await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 503 })
+    );
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m1"));
+    assert_eq!(
+        token(&h.sync, "team@group.calendar.google.com")
+            .await
+            .as_deref(),
+        Some("t1")
+    );
+
+    h.transport.route(
+        "syncToken=m1",
+        vec![ok(json!({"items": [{"id": "e1"}], "nextSyncToken": "m2"}))],
+    );
+    h.transport.route(
+        "syncToken=t1",
+        vec![ok(json!({"items": [], "nextSyncToken": "t2"}))],
+    );
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m2"));
+    assert_eq!(
+        token(&h.sync, "team@group.calendar.google.com")
+            .await
+            .as_deref(),
+        Some("t2")
+    );
+
+    h.transport.route(
+        "syncToken=m2",
+        vec![ok(json!({"items": [], "nextSyncToken": "m3"}))],
+    );
+    h.transport.route(
+        "syncToken=t2",
+        vec![ok(json!({"items": [], "nextSyncToken": "t3"}))],
+    );
+    assert_eq!(check(&h).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_expired_token_whose_rebootstrap_fails_keeps_the_old_token() {
+    let h = Harness::with_list(list_json(&["me@x.com"])).await;
+    h.transport
+        .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    h.transport.route(
+        ME,
+        vec![
+            status(json!({}), 503),
+            ok(json!({"nextSyncToken": "m-new"})),
+        ],
+    );
+    h.transport.route(
+        "syncToken=m1",
+        vec![
+            status(json!({"error": {"code": 410}}), 410),
+            status(json!({"error": {"code": 410}}), 410),
+        ],
+    );
+    assert_eq!(
+        check(&h).await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 503 })
+    );
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m1"));
+
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m-new"));
+}
+
+#[tokio::test]
+async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let first = Harness::with_sync(
+        list_json(&["me@x.com", "team@group.calendar.google.com"]),
+        sync.clone(),
+    )
+    .await;
+    bootstrap_routes(&first);
+    check(&first).await.unwrap();
+
+    let second = Harness::with_sync(list_json(&["me@x.com"]), sync.clone()).await;
+    second
+        .transport
+        .route("syncToken=m1", vec![status(json!({}), 503)]);
+    assert_eq!(
+        check(&second).await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 503 })
+    );
+    assert_eq!(
+        token(&sync, "team@group.calendar.google.com")
+            .await
+            .as_deref(),
+        Some("t1")
+    );
+    assert!(
+        token(&sync, "_calendars")
+            .await
+            .is_some_and(|set| set.contains("team@group.calendar.google.com"))
+    );
+
+    second.transport.route(
+        "syncToken=m1",
+        vec![ok(json!({"items": [], "nextSyncToken": "m2"}))],
+    );
+    assert_eq!(
+        check(&second).await.unwrap(),
+        Some(CalendarChange::CalendarsChanged)
+    );
+    assert_eq!(token(&sync, "team@group.calendar.google.com").await, None);
+    assert_eq!(token(&sync, "me@x.com").await.as_deref(), Some("m2"));
+    assert_eq!(
+        token(&sync, "_calendars").await.as_deref(),
+        Some("me@x.com")
+    );
 }

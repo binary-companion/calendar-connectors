@@ -56,6 +56,15 @@ impl GraphWriteMapper {
         })
     }
 
+    /// Assigns a fresh transaction id to a completed create body. Automatic retries of that insert reuse the
+    /// serialized body and so the same id; a new caller invocation gets a new id.
+    pub(crate) fn add_transaction_id(body: &mut Json) {
+        body.insert(
+            "transactionId".to_string(),
+            Value::String(uuid::Uuid::new_v4().to_string().to_lowercase()),
+        );
+    }
+
     // MARK: Create
 
     pub(crate) fn create_body(draft: &EventDraft) -> Result<Json, WriteError> {

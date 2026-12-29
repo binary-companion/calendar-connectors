@@ -20,6 +20,7 @@ pub mod http;
 pub mod join_url_policy;
 pub mod json;
 pub mod model;
+pub mod percent_encoding;
 pub mod recurrence;
 pub mod shared_connector_helpers;
 pub mod source_types;

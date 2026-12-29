@@ -1,117 +1,25 @@
 //! Port of `ConnectorKindTests.swift`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use async_trait::async_trait;
 use calendar_core::connection::{
-    AuthorizationInteraction, AuthorizationMethod, Connection, ConnectorKind, CredentialField,
-    CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, OAuthRedirectSession,
-    Platform,
+    AuthorizationMethod, Connection, ConnectorKind, CredentialStore, InMemoryCredentialStore,
+    InMemorySyncStateStore, Platform,
 };
-use calendar_core::failure::{Failure, Outcome};
+use calendar_core::failure::Failure;
 use calendar_core::source_types::SourceError;
 use calendar_core::url_string::UrlString;
 use calendar_oauth::{AccessTokenProvider, AuthorizationError};
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
+use calendar_test_support::oauth_redirect::{FakeInteraction, RedirectMode as Mode};
 use serde_json::{Value, json};
 
 use super::support::{calendars_json_ids, instant_sleeper, ok};
 use crate::{MicrosoftConnectorKind, MicrosoftOAuthConfig};
 
-#[derive(Clone, Copy)]
-enum Mode {
-    Ok,
-    Denied,
-    WrongState,
-}
-
-#[derive(Default)]
-struct SessionRecorder {
-    authorization_urls: Mutex<Vec<UrlString>>,
-    close_count: Mutex<usize>,
-}
-
-impl SessionRecorder {
-    fn urls(&self) -> Vec<UrlString> {
-        self.authorization_urls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn closes(&self) -> usize {
-        *self
-            .close_count
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-struct FakeSession {
-    recorder: Arc<SessionRecorder>,
-    mode: Mode,
-}
-
-#[async_trait]
-impl OAuthRedirectSession for FakeSession {
-    fn redirect_uri(&self) -> UrlString {
-        UrlString::parse("http://127.0.0.1:53211").unwrap()
-    }
-
-    async fn authorize(&self, authorization_url: &UrlString) -> Outcome<UrlString> {
-        self.recorder
-            .authorization_urls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(authorization_url.clone());
-        let state = authorization_url.query_value("state").unwrap();
-        let text = match self.mode {
-            Mode::Ok => format!("http://localhost:53211/?code=the-code&state={state}"),
-            Mode::Denied => format!("http://localhost:53211/?error=access_denied&state={state}"),
-            Mode::WrongState => "http://localhost:53211/?code=x&state=nope".to_string(),
-        };
-        Ok(UrlString::parse(&text).unwrap())
-    }
-
-    async fn close(&self) {
-        *self
-            .recorder
-            .close_count
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) += 1;
-    }
-}
-
-struct FakeInteraction {
-    recorder: Arc<SessionRecorder>,
-    mode: Mode,
-}
-
-impl FakeInteraction {
-    fn new(mode: Mode) -> FakeInteraction {
-        FakeInteraction {
-            recorder: Arc::new(SessionRecorder::default()),
-            mode,
-        }
-    }
-}
-
-#[async_trait]
-impl AuthorizationInteraction for FakeInteraction {
-    async fn begin_oauth_redirect(&self) -> Outcome<Box<dyn OAuthRedirectSession>> {
-        Ok(Box::new(FakeSession {
-            recorder: self.recorder.clone(),
-            mode: self.mode,
-        }))
-    }
-
-    async fn prompt_credentials(
-        &self,
-        _fields: &[CredentialField],
-    ) -> Outcome<BTreeMap<String, String>> {
-        Ok(BTreeMap::new())
-    }
+fn interaction(mode: Mode) -> FakeInteraction {
+    FakeInteraction::with_redirect_host(mode, "localhost")
 }
 
 fn kind_with(
@@ -170,7 +78,7 @@ async fn authorize_runs_pkce_flow_stores_refresh_token_and_returns_a_connection(
     let transport = Arc::new(FakeTransport::new());
     routes(&transport, default_me(), Some("rt-1"));
     let store = InMemoryCredentialStore::new();
-    let interaction = FakeInteraction::new(Mode::Ok);
+    let interaction = interaction(Mode::Ok);
     let connection = kind(&transport)
         .authorize(&interaction, &store)
         .await
@@ -237,7 +145,7 @@ async fn authorize_runs_pkce_flow_stores_refresh_token_and_returns_a_connection(
 async fn the_sessions_own_host_is_used_when_no_redirect_host_is_configured() {
     let transport = Arc::new(FakeTransport::new());
     routes(&transport, default_me(), Some("rt-1"));
-    let interaction = FakeInteraction::new(Mode::Ok);
+    let interaction = interaction(Mode::Ok);
     kind_with(&transport, None)
         .authorize(&interaction, &InMemoryCredentialStore::new())
         .await
@@ -255,10 +163,7 @@ async fn the_account_is_known_by_mail_else_user_principal_name() {
         Some("rt-1"),
     );
     let connection = kind(&transport)
-        .authorize(
-            &FakeInteraction::new(Mode::Ok),
-            &InMemoryCredentialStore::new(),
-        )
+        .authorize(&interaction(Mode::Ok), &InMemoryCredentialStore::new())
         .await
         .unwrap();
     assert_eq!(
@@ -269,10 +174,7 @@ async fn the_account_is_known_by_mail_else_user_principal_name() {
     let none = Arc::new(FakeTransport::new());
     routes(&none, json!({"mail": ""}), Some("rt-1"));
     let result = kind(&none)
-        .authorize(
-            &FakeInteraction::new(Mode::Ok),
-            &InMemoryCredentialStore::new(),
-        )
+        .authorize(&interaction(Mode::Ok), &InMemoryCredentialStore::new())
         .await;
     assert_eq!(
         result.unwrap_err(),
@@ -288,7 +190,7 @@ async fn authorize_without_a_refresh_token_fails_and_stores_nothing() {
     routes(&transport, default_me(), None);
     let store = InMemoryCredentialStore::new();
     let result = kind(&transport)
-        .authorize(&FakeInteraction::new(Mode::Ok), &store)
+        .authorize(&interaction(Mode::Ok), &store)
         .await;
     assert_eq!(
         result.unwrap_err(),
@@ -303,7 +205,7 @@ async fn authorize_without_a_refresh_token_fails_and_stores_nothing() {
 async fn a_cancelled_sign_in_throws_cancelled_and_closes_the_session() {
     let transport = Arc::new(FakeTransport::new());
     routes(&transport, default_me(), Some("rt-1"));
-    let interaction = FakeInteraction::new(Mode::Denied);
+    let interaction = interaction(Mode::Denied);
     let result = kind(&transport)
         .authorize(&interaction, &InMemoryCredentialStore::new())
         .await;
@@ -318,7 +220,7 @@ async fn a_wrong_state_is_rejected() {
     routes(&transport, default_me(), Some("rt-1"));
     let result = kind(&transport)
         .authorize(
-            &FakeInteraction::new(Mode::WrongState),
+            &interaction(Mode::WrongState),
             &InMemoryCredentialStore::new(),
         )
         .await;
@@ -339,7 +241,7 @@ async fn reauthorize_keeps_the_connection_and_replaces_the_secret() {
         .await
         .unwrap();
     let result = kind(&transport)
-        .reauthorize(&connection, &FakeInteraction::new(Mode::Ok), &store)
+        .reauthorize(&connection, &interaction(Mode::Ok), &store)
         .await
         .unwrap();
     assert_eq!(result, connection);
@@ -359,7 +261,7 @@ async fn reauthorize_as_another_account_fails_and_keeps_the_old_secret() {
         .await
         .unwrap();
     let result = kind(&transport)
-        .reauthorize(&existing(), &FakeInteraction::new(Mode::Ok), &store)
+        .reauthorize(&existing(), &interaction(Mode::Ok), &store)
         .await;
     assert_eq!(
         result.unwrap_err(),

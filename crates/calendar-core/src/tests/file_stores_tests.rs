@@ -2,9 +2,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::support::TempDir;
-use crate::connection::{Connection, SyncStateStore};
+use crate::connection::{Connection, SyncStateStore, SyncStateUpdate};
+use crate::failure::Failure;
 use crate::file_connection_store::{FileConnectionStore, FileStoreError, LoadResult};
 use crate::file_sync_state_store::FileSyncStateStore;
+use crate::shared_connector_helpers::PendingSyncState;
 
 /// A path in a directory that does not exist yet, as Swift's `tempURL`: `store.json` under a fresh UUID folder.
 fn temp_url(dir: &TempDir, name: &str) -> PathBuf {
@@ -120,6 +122,88 @@ async fn sync_state_ignores_write_failures_and_keeps_memory() {
     assert_eq!(store.token("c1", "x").await.as_deref(), Some("t"));
     assert!(!url.exists());
     assert_eq!(FileSyncStateStore::new(url).token("c1", "x").await, None);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn sync_state_batch_applies_updates_in_order_and_persists_once() {
+    let dir = TempDir::new("sync-batch");
+    let url = temp_url(&dir, "sync.json");
+    let store = FileSyncStateStore::new(url.clone());
+    store.set_token(Some("t1"), "c1", "a").await;
+    store.set_token(Some("t2"), "c1", "b").await;
+    store.set_token(Some("other"), "c2", "x").await;
+    store
+        .apply_updates(&[
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "a".to_string(),
+                token: Some("new-a".to_string()),
+            },
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "b".to_string(),
+                token: None,
+            },
+            SyncStateUpdate::RemoveAll {
+                connection_id: "c1".to_string(),
+            },
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "c".to_string(),
+                token: Some("after-clear".to_string()),
+            },
+            SyncStateUpdate::RemoveAll {
+                connection_id: "c2".to_string(),
+            },
+        ])
+        .await
+        .unwrap();
+    let reread = FileSyncStateStore::new(url);
+    assert_eq!(reread.token("c1", "a").await, None);
+    assert_eq!(reread.token("c1", "b").await, None);
+    assert_eq!(
+        reread.token("c1", "c").await.as_deref(),
+        Some("after-clear")
+    );
+    assert_eq!(reread.token("c2", "x").await, None);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn sync_state_empty_batch_succeeds_without_touching_an_unwritable_path() {
+    let dir = TempDir::new("sync-empty-batch");
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, b"x").unwrap();
+    let url = blocker.join("sync.json");
+    let store = FileSyncStateStore::new(url.clone());
+    store.apply_updates(&[]).await.unwrap();
+    assert!(!url.exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn sync_state_flush_failure_is_all_or_nothing_and_reported() {
+    let dir = TempDir::new("sync-flush-failure");
+    // The parent "directory" is a file, so the atomic write at the end of the flush cannot succeed.
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, b"x").unwrap();
+    let url = blocker.join("sync.json");
+    let store = FileSyncStateStore::new(url.clone());
+    store.set_token(Some("old-a"), "c1", "a").await;
+    store.set_token(Some("old-b"), "c1", "b").await;
+    store.set_token(Some("keep"), "c2", "x").await;
+    let view = PendingSyncState::new(&store);
+    view.set_token(Some("new-a"), "c1", "a").await;
+    view.set_token(None, "c1", "b").await;
+    view.set_token(Some("new-c"), "c1", "c").await;
+    view.remove_all("c2").await;
+    view.set_token(Some("after-clear"), "c2", "y").await;
+    let error = view.flush().await.unwrap_err();
+    assert!(matches!(error, Failure::Host(_)), "{error:?}");
+    assert_eq!(store.token("c1", "a").await.as_deref(), Some("old-a"));
+    assert_eq!(store.token("c1", "b").await.as_deref(), Some("old-b"));
+    assert_eq!(store.token("c1", "c").await, None);
+    assert_eq!(store.token("c2", "x").await.as_deref(), Some("keep"));
+    assert_eq!(store.token("c2", "y").await, None);
+    assert!(!url.exists());
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]

@@ -2,8 +2,9 @@
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
+use calendar_core::connection::SyncStateStore;
 use calendar_core::failure::Outcome;
-use calendar_core::shared_connector_helpers::detect_calendar_changes;
+use calendar_core::shared_connector_helpers::{PendingSyncState, detect_calendar_changes};
 use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 use calendar_core::time::{add_seconds, seconds_between};
 use calendar_core::url_string::UrlString;
@@ -62,19 +63,19 @@ impl MicrosoftCalendarSource {
         }
     }
 
-    async fn check_calendar(&self, id: String) -> ApiResult<bool> {
+    async fn check_calendar(&self, id: String, sync_state: &dyn SyncStateStore) -> ApiResult<bool> {
         let connection_id = &self.connection.connection_id;
-        if let Some(stored) = self.sync_state.token(connection_id, &id).await
+        if let Some(stored) = sync_state.token(connection_id, &id).await
             && let Some(delta) = DeltaState::parse(&stored)
         {
-            return self.poll(&id, &delta).await;
+            return self.poll(&id, &delta, sync_state).await;
         }
-        self.baseline(&id).await?;
+        self.baseline(&id, sync_state).await?;
         Ok(false)
     }
 
     /// Lists the window only to obtain the delta link.
-    async fn baseline(&self, calendar_id: &str) -> ApiResult<()> {
+    async fn baseline(&self, calendar_id: &str, sync_state: &dyn SyncStateStore) -> ApiResult<()> {
         let taken = (self.now)();
         let url = GraphApiClient::url(
             &GraphApiClient::calendar_path(calendar_id, "/calendarView/delta"),
@@ -105,7 +106,7 @@ impl MicrosoftCalendarSource {
             baseline_date: taken,
             link: delta_url,
         };
-        self.sync_state
+        sync_state
             .set_token(
                 Some(&state.stored()),
                 &self.connection.connection_id,
@@ -118,7 +119,12 @@ impl MicrosoftCalendarSource {
     /// True when anything changed since `delta`. Always walks to the last page, because only it carries the new link.
     /// A link Graph no longer accepts, and a window that has aged out, take a new baseline; both report a change,
     /// because an edit between the last poll and the new baseline would otherwise never be reported.
-    async fn poll(&self, calendar_id: &str, delta: &DeltaState) -> ApiResult<bool> {
+    async fn poll(
+        &self,
+        calendar_id: &str,
+        delta: &DeltaState,
+        sync_state: &dyn SyncStateStore,
+    ) -> ApiResult<bool> {
         let mut any_items = false;
         let mut new_link: Option<String> = None;
         let walked = self
@@ -138,7 +144,7 @@ impl MicrosoftCalendarSource {
         match walked {
             Ok(()) => {}
             Err(GraphError::Api(GraphApiError::Gone)) => {
-                self.baseline(calendar_id).await?;
+                self.baseline(calendar_id, sync_state).await?;
                 return Ok(true);
             }
             Err(error) => return Err(error),
@@ -150,7 +156,7 @@ impl MicrosoftCalendarSource {
             baseline_date: delta.baseline_date,
             link: url,
         };
-        self.sync_state
+        sync_state
             .set_token(
                 Some(&state.stored()),
                 &self.connection.connection_id,
@@ -158,7 +164,7 @@ impl MicrosoftCalendarSource {
             )
             .await;
         if seconds_between(delta.baseline_date, (self.now)()) > Self::WINDOW_RENEWAL {
-            self.baseline(calendar_id).await?;
+            self.baseline(calendar_id, sync_state).await?;
             return Ok(true);
         }
         Ok(any_items)
@@ -176,13 +182,21 @@ impl PollingCalendarSource for MicrosoftCalendarSource {
             .map(|calendar| calendar.id)
             .collect();
         let connection_id = self.connection.connection_id.clone();
-        detect_calendar_changes(
+        let pending = PendingSyncState::new(self.sync_state.as_ref());
+        let sync_state: &dyn SyncStateStore = &pending;
+        let change = detect_calendar_changes(
             &calendar_ids,
             Self::CALENDAR_SET_SCOPE,
             &connection_id,
-            self.sync_state.as_ref(),
-            |id| async move { Self::skip_missing(self.check_calendar(id).await) },
+            sync_state,
+            |id| async move { Self::skip_missing(self.check_calendar(id, sync_state).await) },
         )
-        .await
+        .await?;
+        // A change is delivered even when its position could not be stored: the next poll repeats it. Withholding it
+        // would hide it for as long as the store cannot be written.
+        match (change, pending.flush().await) {
+            (None, Err(failure)) => Err(failure),
+            (change, _) => Ok(change),
+        }
     }
 }

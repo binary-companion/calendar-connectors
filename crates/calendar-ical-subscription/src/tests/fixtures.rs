@@ -14,8 +14,10 @@ use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::source_types::CalendarChange;
 use calendar_core::source_types::SourceError;
-use calendar_core::time::{DateInterval, Now, Sleeper, Zone};
+use calendar_core::time::{DateInterval, Now, Zone};
 use calendar_core::url_string::UrlString;
+
+pub(super) use calendar_test_support::sleep_recorder::instant_sleeper;
 
 use crate::kind::ICalSubscriptionKind;
 use crate::source::{LinkProvider, SourceSettings};
@@ -166,11 +168,6 @@ pub(super) fn redirect(code: i64, location: &str) -> HttpResponse {
     status_with(code, &[("Location", location)])
 }
 
-/// A sleeper that returns at once (Swift's `sleep: { _ in }`).
-pub(super) fn immediate_sleeper() -> Sleeper {
-    Arc::new(|_| Box::pin(async { Ok(()) }))
-}
-
 /// The link provider of Swift's `link: { feedURL }`.
 pub(super) fn fixed_link(url: UrlString) -> LinkProvider {
     Arc::new(move || {
@@ -185,7 +182,7 @@ pub(super) fn kind(transport: Arc<dyn HttpTransport>) -> ICalSubscriptionKind {
     ICalSubscriptionKind::new(
         transport,
         calendar_test_support::fake_transport::TestNow::default().provider(),
-        immediate_sleeper(),
+        instant_sleeper(),
         Zone::utc(),
     )
 }
@@ -282,7 +279,7 @@ pub(super) fn source_settings(
             .with_config(&[("host", "www.example.test")]),
         fixed_link(feed_url()),
         transport,
-        ChangeMonitor::new(900.0, 900.0, immediate_sleeper()),
+        ChangeMonitor::new(900.0, 900.0, instant_sleeper()),
         900.0,
         now,
         default_zone,
