@@ -8,6 +8,7 @@ use calendar_core::Timestamp;
 use calendar_core::UrlString;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpTransport};
+use calendar_core::percent_encoding::{encode_query, encode_unreserved};
 use calendar_core::source_types::SourceError;
 use calendar_core::time::{Now, add_seconds};
 use serde_json::Value;
@@ -190,7 +191,7 @@ impl OAuthClient {
         }
         let query = items
             .iter()
-            .map(|(name, value)| format!("{}={}", query_encode(name), query_encode(value)))
+            .map(|(name, value)| format!("{}={}", encode_query(name), encode_query(value)))
             .collect::<Vec<_>>()
             .join("&");
         // `URLComponents.queryItems = ...` replaces the endpoint's own query and keeps its fragment.
@@ -268,7 +269,7 @@ impl OAuthClient {
         }
         let body = fields
             .iter()
-            .map(|(name, value)| format!("{}={}", form_encode(name), form_encode(value)))
+            .map(|(name, value)| format!("{}={}", encode_unreserved(name), encode_unreserved(value)))
             .collect::<Vec<_>>()
             .join("&");
         let mut request = HttpRequest::new(self.config.token_endpoint.clone());
@@ -349,54 +350,4 @@ pub(crate) fn parse_token_response(body: &[u8]) -> Option<TokenResponse> {
         refresh_token: string("refresh_token", "refreshToken").ok()?,
         error: string("error", "error").ok()?,
     })
-}
-
-/// `addingPercentEncoding(withAllowedCharacters: alphanumerics + "-._~")` for the token request. Swift's
-/// `alphanumerics` also lets non-ASCII letters through unescaped; here every non-ASCII character is percent-encoded
-/// as UTF-8, which a form parser reads back identically (and which does not depend on the Unicode version of the
-/// platform).
-fn form_encode(text: &str) -> String {
-    percent_encode(text, |b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-    })
-}
-
-/// What `URLComponents` leaves unescaped in a query item's name or value (probed on macOS): letters, digits and
-/// `! $ ' ( ) * + , - . / : ; ? @ _ ~`. Everything else, including space, `& = # % < > " [ \ ] ^ \` { | }` and
-/// non-ASCII, is escaped.
-fn query_encode(text: &str) -> String {
-    percent_encode(text, |b| {
-        b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'!' | b'$'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'*'
-                    | b'+'
-                    | b','
-                    | b'-'
-                    | b'.'
-                    | b'/'
-                    | b':'
-                    | b';'
-                    | b'?'
-                    | b'@'
-                    | b'_'
-                    | b'~'
-            )
-    })
-}
-
-fn percent_encode(text: &str, allowed: impl Fn(u8) -> bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for &byte in text.as_bytes() {
-        if allowed(byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
