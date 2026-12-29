@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use crate::connection::{InMemorySyncStateStore, SyncStateStore};
 use crate::failure::{Failure, Outcome};
 use crate::model::{Attendee, AttendeeRole, Participation, ResponseStatus};
-use crate::shared_connector_helpers::{decode_response, detect_calendar_changes};
+use crate::shared_connector_helpers::{
+    PendingSyncState, decode_response, detect_calendar_changes,
+};
 use crate::source_types::{CalendarChange, SourceError};
 use crate::write::types::{EventRef, RecurrenceScope};
 
@@ -212,4 +214,47 @@ async fn a_throwing_check_propagates() {
     assert_eq!(result, Err(Failure::Source(SourceError::AuthExpired)));
     // The failed check leaves the stored set untouched.
     assert_eq!(state.token("c1", "set").await, None);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn pending_sync_state_reads_pending_writes_and_deletions_before_the_store() {
+    let base = InMemorySyncStateStore::new();
+    base.set_token(Some("old"), "c1", "a").await;
+    let view = PendingSyncState::new(&base);
+    assert_eq!(view.token("c1", "a").await.as_deref(), Some("old"));
+    view.set_token(Some("new"), "c1", "a").await;
+    assert_eq!(view.token("c1", "a").await.as_deref(), Some("new"));
+    assert_eq!(base.token("c1", "a").await.as_deref(), Some("old"));
+    view.set_token(None, "c1", "a").await;
+    assert_eq!(view.token("c1", "a").await, None);
+    view.flush().await;
+    assert_eq!(base.token("c1", "a").await, None);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn discarding_a_pending_sync_state_leaves_the_store_unchanged() {
+    let base = InMemorySyncStateStore::new();
+    base.set_token(Some("old"), "c1", "a").await;
+    {
+        let view = PendingSyncState::new(&base);
+        view.set_token(Some("new"), "c1", "a").await;
+        view.set_token(Some("b"), "c1", "b").await;
+    }
+    assert_eq!(base.token("c1", "a").await.as_deref(), Some("old"));
+    assert_eq!(base.token("c1", "b").await, None);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn pending_sync_state_remove_all_hides_tokens_until_a_later_write_flushes() {
+    let base = InMemorySyncStateStore::new();
+    base.set_token(Some("one"), "c1", "a").await;
+    base.set_token(Some("two"), "c1", "b").await;
+    let view = PendingSyncState::new(&base);
+    view.remove_all("c1").await;
+    view.set_token(Some("after"), "c1", "b").await;
+    assert_eq!(view.token("c1", "a").await, None);
+    assert_eq!(view.token("c1", "b").await.as_deref(), Some("after"));
+    view.flush().await;
+    assert_eq!(base.token("c1", "a").await, None);
+    assert_eq!(base.token("c1", "b").await.as_deref(), Some("after"));
 }

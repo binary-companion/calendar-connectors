@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use calendar_core::Timestamp;
 use calendar_core::connection::{InMemorySyncStateStore, SyncStateStore};
+use calendar_core::failure::Failure;
 use calendar_core::http::HttpResponse;
-use calendar_core::source_types::{CalendarChange, PollingCalendarSource};
+use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
 use serde_json::{Map, Value, json};
@@ -40,9 +41,13 @@ fn delta_page(token: &str) -> HttpResponse {
 }
 
 /// The delta position stored for calendar `cal1`.
-async fn stored_delta(sync: &InMemorySyncStateStore) -> DeltaState {
-    let stored = sync.token("c1", "cal1").await.unwrap();
+async fn stored_delta_for(sync: &InMemorySyncStateStore, calendar_id: &str) -> DeltaState {
+    let stored = sync.token("c1", calendar_id).await.unwrap();
     DeltaState::parse(&stored).unwrap()
+}
+
+async fn stored_delta(sync: &InMemorySyncStateStore) -> DeltaState {
+    stored_delta_for(sync, "cal1").await
 }
 
 async fn one_calendar() -> SourceHarness {
@@ -348,4 +353,173 @@ fn delta_state_round_trips() {
     // A `|` inside the link survives: only the first one splits.
     assert_eq!(DeltaState::parse(&state.stored()), Some(state));
     assert!(DeltaState::parse("no-bar").is_none() && DeltaState::parse("abc|https://x").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_poll_does_not_advance_another_calendar_and_reports_its_change_once() {
+    let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0"), delta_page("u0")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(
+            vec![graph_event("a", json!({}))],
+            Some("t1"),
+            None,
+        )],
+    );
+    h.transport
+        .route("deltatoken=u0", vec![graph_error("Oops", 500)]);
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal1")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t0")
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u0")
+    );
+
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(
+            vec![graph_event("a", json!({}))],
+            Some("t1"),
+            None,
+        )],
+    );
+    h.transport.route("deltatoken=u0", vec![delta_page("u1")]);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t1")
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u1")
+    );
+
+    h.transport.route("deltatoken=t1", vec![delta_page("t2")]);
+    h.transport.route("deltatoken=u1", vec![delta_page("u2")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_failed_window_renewal_keeps_the_old_delta_link_and_reports_changes_again() {
+    let h = one_calendar().await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    h.source.check_for_changes().await.unwrap();
+    h.now.advance(15.0 * 86_400.0);
+    h.transport.route(
+        "deltatoken=t0",
+        vec![
+            page(vec![graph_event("a", json!({}))], Some("t1"), None),
+            page(vec![graph_event("a", json!({}))], Some("t1"), None),
+        ],
+    );
+    h.transport.route(
+        "calendarView/delta?startDateTime",
+        vec![graph_error("Oops", 500), delta_page("renewed")],
+    );
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t0")
+    );
+
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=renewed")
+    );
+
+    h.transport
+        .route("deltatoken=renewed", vec![delta_page("later")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
+    let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0"), delta_page("u0")]);
+    h.source.check_for_changes().await.unwrap();
+
+    h.transport
+        .route("me/calendars?", vec![ok(calendars_json_ids(&["cal1"]))]);
+    h.transport
+        .route("deltatoken=t0", vec![graph_error("Oops", 500)]);
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u0")
+    );
+    assert!(
+        h.sync
+            .token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref()
+            .is_some_and(|set| set.contains("cal2"))
+    );
+
+    h.transport
+        .route("deltatoken=t0", vec![delta_page("t1")]);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(Some(CalendarChange::CalendarsChanged))
+    );
+    assert_eq!(h.sync.token("c1", "cal2").await, None);
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t1")
+    );
+    assert_eq!(
+        h.sync
+            .token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref(),
+        Some("cal1")
+    );
 }

@@ -3,8 +3,10 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Mutex, PoisonError};
 use std::task::Poll;
 
+use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 
 use crate::connection::SyncStateStore;
@@ -89,6 +91,121 @@ pub fn decode_response<T: DeserializeOwned>(data: &[u8]) -> Outcome<T> {
             short_type_name::<T>()
         )))
     })
+}
+
+/// A per-poll view of a [`SyncStateStore`] that holds writes in memory until [`flush`](PendingSyncState::flush).
+///
+/// Reads see pending writes and deletions first. Discard the view, or never call `flush`, to leave the underlying
+/// store unchanged after a failed poll.
+pub struct PendingSyncState<'a> {
+    base: &'a dyn SyncStateStore,
+    pending: Mutex<Vec<PendingWrite>>,
+}
+
+enum PendingWrite {
+    RemoveAll(String),
+    Set {
+        connection_id: String,
+        scope: String,
+        token: Option<String>,
+    },
+}
+
+impl<'a> PendingSyncState<'a> {
+    /// Creates an empty pending view over `sync_state`.
+    pub fn new(sync_state: &'a dyn SyncStateStore) -> PendingSyncState<'a> {
+        PendingSyncState {
+            base: sync_state,
+            pending: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Writes every pending operation to the underlying store in the order it was recorded.
+    pub async fn flush(&self) {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|write| match write {
+                PendingWrite::RemoveAll(connection_id) => {
+                    PendingWrite::RemoveAll(connection_id.clone())
+                }
+                PendingWrite::Set {
+                    connection_id,
+                    scope,
+                    token,
+                } => PendingWrite::Set {
+                    connection_id: connection_id.clone(),
+                    scope: scope.clone(),
+                    token: token.clone(),
+                },
+            })
+            .collect::<Vec<_>>();
+        for write in pending {
+            match write {
+                PendingWrite::RemoveAll(connection_id) => {
+                    self.base.remove_all(&connection_id).await;
+                }
+                PendingWrite::Set {
+                    connection_id,
+                    scope,
+                    token,
+                } => {
+                    self.base
+                        .set_token(token.as_deref(), &connection_id, &scope)
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// `Some` when a pending operation determines the answer, `None` when the base store must be read.
+    fn pending_token(&self, connection_id: &str, scope: &str) -> Option<Option<String>> {
+        let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        for write in pending.iter().rev() {
+            match write {
+                PendingWrite::RemoveAll(cleared) if cleared == connection_id => return Some(None),
+                PendingWrite::Set {
+                    connection_id: written_connection,
+                    scope: written_scope,
+                    token,
+                } if written_connection == connection_id && written_scope == scope => {
+                    return Some(token.clone());
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+#[async_trait]
+impl SyncStateStore for PendingSyncState<'_> {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        if let Some(pending) = self.pending_token(connection_id, scope) {
+            return pending;
+        }
+        self.base.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PendingWrite::Set {
+                connection_id: connection_id.to_string(),
+                scope: scope.to_string(),
+                token: token.map(str::to_string),
+            });
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PendingWrite::RemoveAll(connection_id.to_string()));
+    }
 }
 
 /// Runs the futures `jobs` yields with at most `limit` in flight, and returns their results in completion order.

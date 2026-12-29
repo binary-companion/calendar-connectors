@@ -2,7 +2,8 @@
 
 use async_trait::async_trait;
 use calendar_core::failure::Outcome;
-use calendar_core::shared_connector_helpers::detect_calendar_changes;
+use calendar_core::connection::SyncStateStore;
+use calendar_core::shared_connector_helpers::{PendingSyncState, detect_calendar_changes};
 use calendar_core::source_types::{
     CalendarChange, CalendarSource, PollingCalendarSource, SourceError,
 };
@@ -26,18 +27,18 @@ impl GoogleCalendarSource {
         }
     }
 
-    async fn check_calendar(&self, id: String) -> ApiResult<bool> {
+    async fn check_calendar(&self, id: String, sync_state: &dyn SyncStateStore) -> ApiResult<bool> {
         let connection_id = &self.connection.connection_id;
-        if let Some(token) = self.sync_state.token(connection_id, &id).await {
-            return self.poll(&id, &token).await;
+        if let Some(token) = sync_state.token(connection_id, &id).await {
+            return self.poll(&id, &token, sync_state).await;
         }
-        self.bootstrap(&id).await?;
+        self.bootstrap(&id, sync_state).await?;
         Ok(false)
     }
 
     /// Lists the whole calendar (no time window; Google forbids combining a sync token with one) only to obtain a
     /// token.
-    async fn bootstrap(&self, calendar_id: &str) -> ApiResult<()> {
+    async fn bootstrap(&self, calendar_id: &str, sync_state: &dyn SyncStateStore) -> ApiResult<()> {
         let mut token: Option<String> = None;
         self.api
             .pages::<SyncPageDTO, _, _>(
@@ -59,14 +60,19 @@ impl GoogleCalendarSource {
         let Some(token) = token else {
             return Err(SourceError::InvalidResponse("no nextSyncToken".to_string()).into());
         };
-        self.sync_state
+        sync_state
             .set_token(Some(&token), &self.connection.connection_id, calendar_id)
             .await;
         Ok(())
     }
 
     /// True when anything changed since `token`. Always walks to the final page, because only it carries the new token.
-    async fn poll(&self, calendar_id: &str, token: &str) -> ApiResult<bool> {
+    async fn poll(
+        &self,
+        calendar_id: &str,
+        token: &str,
+        sync_state: &dyn SyncStateStore,
+    ) -> ApiResult<bool> {
         let mut any_items = false;
         let mut new_token: Option<String> = None;
         let walked = self
@@ -94,10 +100,10 @@ impl GoogleCalendarSource {
         match walked {
             Ok(()) => {}
             Err(GoogleError::Api(GoogleApiError::Gone)) => {
-                self.sync_state
+                sync_state
                     .set_token(None, &self.connection.connection_id, calendar_id)
                     .await;
-                self.bootstrap(calendar_id).await?;
+                self.bootstrap(calendar_id, sync_state).await?;
                 return Ok(true);
             }
             Err(error) => return Err(error),
@@ -105,7 +111,7 @@ impl GoogleCalendarSource {
         let Some(new_token) = new_token else {
             return Err(SourceError::InvalidResponse("no nextSyncToken".to_string()).into());
         };
-        self.sync_state
+        sync_state
             .set_token(
                 Some(&new_token),
                 &self.connection.connection_id,
@@ -142,13 +148,17 @@ impl PollingCalendarSource for GoogleCalendarSource {
             .map(|calendar| calendar.id)
             .collect();
         let connection_id = self.connection.connection_id.clone();
-        detect_calendar_changes(
+        let pending = PendingSyncState::new(self.sync_state.as_ref());
+        let sync_state: &dyn SyncStateStore = &pending;
+        let change = detect_calendar_changes(
             &calendar_ids,
             Self::CALENDAR_SET_SCOPE,
             &connection_id,
-            self.sync_state.as_ref(),
-            |id| async move { Self::skip_missing(self.check_calendar(id).await) },
+            sync_state,
+            |id| async move { Self::skip_missing(self.check_calendar(id, sync_state).await) },
         )
-        .await
+        .await?;
+        pending.flush().await;
+        Ok(change)
     }
 }
