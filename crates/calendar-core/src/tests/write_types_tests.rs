@@ -92,7 +92,13 @@ fn require_occurrence_rejects_a_series_master_only_for_a_single_instance() {
     assert!(
         WriteValidation::require_occurrence(&occurrence, RecurrenceScope::ThisInstance).is_ok()
     );
-    assert!(WriteValidation::require_occurrence(&EventRef::new("cal", "e1"), RecurrenceScope::ThisInstance).is_ok());
+    assert!(
+        WriteValidation::require_occurrence(
+            &EventRef::new("cal", "e1"),
+            RecurrenceScope::ThisInstance
+        )
+        .is_ok()
+    );
 }
 
 #[test]

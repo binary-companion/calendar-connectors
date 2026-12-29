@@ -8,8 +8,8 @@ use calendar_core::connection::{
     InMemorySyncStateStore, Platform,
 };
 use calendar_core::failure::Failure;
-use calendar_core::url_string::UrlString;
 use calendar_core::source_types::SourceError;
+use calendar_core::url_string::UrlString;
 use calendar_oauth::{AccessTokenProvider, AuthorizationError};
 use calendar_test_support::fake_transport::{FakeTransport, TestNow};
 use calendar_test_support::oauth_redirect::{FakeInteraction, RedirectMode as Mode};
@@ -163,10 +163,7 @@ async fn the_account_is_known_by_mail_else_user_principal_name() {
         Some("rt-1"),
     );
     let connection = kind(&transport)
-        .authorize(
-            &interaction(Mode::Ok),
-            &InMemoryCredentialStore::new(),
-        )
+        .authorize(&interaction(Mode::Ok), &InMemoryCredentialStore::new())
         .await
         .unwrap();
     assert_eq!(
@@ -177,10 +174,7 @@ async fn the_account_is_known_by_mail_else_user_principal_name() {
     let none = Arc::new(FakeTransport::new());
     routes(&none, json!({"mail": ""}), Some("rt-1"));
     let result = kind(&none)
-        .authorize(
-            &interaction(Mode::Ok),
-            &InMemoryCredentialStore::new(),
-        )
+        .authorize(&interaction(Mode::Ok), &InMemoryCredentialStore::new())
         .await;
     assert_eq!(
         result.unwrap_err(),

@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
-use calendar_core::failure::Outcome;
 use calendar_core::connection::SyncStateStore;
+use calendar_core::failure::Outcome;
 use calendar_core::shared_connector_helpers::{PendingSyncState, detect_calendar_changes};
 use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 use calendar_core::time::{add_seconds, seconds_between};

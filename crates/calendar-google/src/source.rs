@@ -122,7 +122,6 @@ impl GoogleCalendarSource {
             Err(error) => Err(error.into_failure()),
         }
     }
-
 }
 
 #[async_trait]

@@ -358,17 +358,15 @@ fn delta_state_round_trips() {
 #[tokio::test]
 async fn a_failed_poll_does_not_advance_another_calendar_and_reports_its_change_once() {
     let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
-    h.transport
-        .route("calendarView/delta", vec![delta_page("t0"), delta_page("u0")]);
+    h.transport.route(
+        "calendarView/delta",
+        vec![delta_page("t0"), delta_page("u0")],
+    );
     assert_eq!(h.source.check_for_changes().await, Ok(None));
 
     h.transport.route(
         "deltatoken=t0",
-        vec![page(
-            vec![graph_event("a", json!({}))],
-            Some("t1"),
-            None,
-        )],
+        vec![page(vec![graph_event("a", json!({}))], Some("t1"), None)],
     );
     h.transport
         .route("deltatoken=u0", vec![graph_error("Oops", 500)]);
@@ -393,11 +391,7 @@ async fn a_failed_poll_does_not_advance_another_calendar_and_reports_its_change_
 
     h.transport.route(
         "deltatoken=t0",
-        vec![page(
-            vec![graph_event("a", json!({}))],
-            Some("t1"),
-            None,
-        )],
+        vec![page(vec![graph_event("a", json!({}))], Some("t1"), None)],
     );
     h.transport.route("deltatoken=u0", vec![delta_page("u1")]);
     assert_eq!(
@@ -474,8 +468,10 @@ async fn a_failed_window_renewal_keeps_the_old_delta_link_and_reports_changes_ag
 #[tokio::test]
 async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
     let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
-    h.transport
-        .route("calendarView/delta", vec![delta_page("t0"), delta_page("u0")]);
+    h.transport.route(
+        "calendarView/delta",
+        vec![delta_page("t0"), delta_page("u0")],
+    );
     h.source.check_for_changes().await.unwrap();
 
     h.transport
@@ -501,8 +497,7 @@ async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
             .is_some_and(|set| set.contains("cal2"))
     );
 
-    h.transport
-        .route("deltatoken=t0", vec![delta_page("t1")]);
+    h.transport.route("deltatoken=t0", vec![delta_page("t1")]);
     assert_eq!(
         h.source.check_for_changes().await,
         Ok(Some(CalendarChange::CalendarsChanged))

@@ -132,5 +132,4 @@ impl CalDavCalendarSource {
             })
             .ok_or_else(|| WriteError::NotFound.into())
     }
-
 }

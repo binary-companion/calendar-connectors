@@ -295,7 +295,9 @@ impl OAuthClient {
         }
         let body = fields
             .iter()
-            .map(|(name, value)| format!("{}={}", encode_unreserved(name), encode_unreserved(value)))
+            .map(|(name, value)| {
+                format!("{}={}", encode_unreserved(name), encode_unreserved(value))
+            })
             .collect::<Vec<_>>()
             .join("&");
         let mut request = HttpRequest::new(self.config.token_endpoint.clone());

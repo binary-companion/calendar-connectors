@@ -217,5 +217,4 @@ impl CalDavCalendarSource {
             days as f64 * 86_400.0,
         )
     }
-
 }

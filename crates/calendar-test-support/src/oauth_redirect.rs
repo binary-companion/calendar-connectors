@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use calendar_core::connection::{
-    AuthorizationInteraction, CredentialField, OAuthRedirectSession,
-};
+use calendar_core::connection::{AuthorizationInteraction, CredentialField, OAuthRedirectSession};
 use calendar_core::failure::Outcome;
 use calendar_core::url_string::UrlString;
 

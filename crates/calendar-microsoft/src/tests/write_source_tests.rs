@@ -104,10 +104,7 @@ async fn create_retries_with_the_same_transaction_id() {
     let h = SourceHarness::new().await;
     h.transport.route(
         "cal1/events",
-        vec![
-            timeout(),
-            status(graph_event("new", json!({})), 201),
-        ],
+        vec![timeout(), status(graph_event("new", json!({})), 201)],
     );
     let event = h
         .source
@@ -174,17 +171,16 @@ async fn two_intentional_creates_use_distinct_transaction_ids() {
 #[tokio::test]
 async fn create_reports_the_existing_error_after_retries_are_exhausted() {
     let h = SourceHarness::new().await;
-    h.transport
-        .route("cal1/events", vec![timeout(), timeout(), timeout(), timeout()]);
+    h.transport.route(
+        "cal1/events",
+        vec![timeout(), timeout(), timeout(), timeout()],
+    );
     let error = h
         .source
         .create(&draft(None), "cal1", NotifyPolicy::None)
         .await
         .unwrap_err();
-    assert_eq!(
-        error,
-        Failure::Source(SourceError::Server { status: 504 })
-    );
+    assert_eq!(error, Failure::Source(SourceError::Server { status: 504 }));
     let posts = sent(&h, "POST", "cal1/events");
     assert_eq!(posts.len(), 4);
     let ids: Vec<_> = posts.iter().map(transaction_id).collect();

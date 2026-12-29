@@ -198,4 +198,3 @@ impl FeedState {
         state.fetched_at = Some(at);
     }
 }
-

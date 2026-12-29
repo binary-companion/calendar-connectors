@@ -27,9 +27,9 @@ use calendar_ical::{EventReadContext, EventReader};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::feed_fetcher::{FeedFetcher, FeedResponse, FeedValidators};
-use crate::state::{FeedState, Report};
 use crate::feed_parser::{FeedParser, ParsedFeed, UnreadableRule};
 use crate::retention_window::RetentionWindow;
+use crate::state::{FeedState, Report};
 
 /// Supplies the feed link on every fetch (Swift `@Sendable () async throws -> URL`).
 pub(crate) type LinkProvider =

@@ -82,7 +82,10 @@ impl MicrosoftCalendarSource {
         cause: &GraphError,
         reason: RestoreReason,
     ) -> ApiResult<()> {
-        match self.patch_recurrence(calendar_id, master_id, original).await {
+        match self
+            .patch_recurrence(calendar_id, master_id, original)
+            .await
+        {
             Ok(()) => Ok(()),
             Err(error) => Err(reason.partial(cause, &error).into()),
         }

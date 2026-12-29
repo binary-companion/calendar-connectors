@@ -1,8 +1,8 @@
 //! Port of `GoogleCalendarSource+Sync.swift`: change detection by Google's sync tokens.
 
 use async_trait::async_trait;
-use calendar_core::failure::Outcome;
 use calendar_core::connection::SyncStateStore;
+use calendar_core::failure::Outcome;
 use calendar_core::shared_connector_helpers::{PendingSyncState, detect_calendar_changes};
 use calendar_core::source_types::{
     CalendarChange, CalendarSource, PollingCalendarSource, SourceError,

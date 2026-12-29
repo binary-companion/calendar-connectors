@@ -11,7 +11,7 @@ impl Lcg {
     }
 
     /// The next value.
-    pub fn next(&mut self) -> u64 {
+    pub fn next_value(&mut self) -> u64 {
         self.0 = self
             .0
             .wrapping_mul(6364136223846793005)
@@ -21,6 +21,6 @@ impl Lcg {
 
     /// A value in `0..bound` (`bound` must not be zero).
     pub fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
+        (self.next_value() % bound as u64) as usize
     }
 }

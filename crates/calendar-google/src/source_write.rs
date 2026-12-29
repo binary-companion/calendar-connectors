@@ -119,7 +119,11 @@ impl std::fmt::Display for GoogleError {
 }
 
 impl GoogleCalendarSource {
-    pub(crate) fn query(notify: NotifyPolicy, conference: bool, attachments: bool) -> Vec<QueryItem> {
+    pub(crate) fn query(
+        notify: NotifyPolicy,
+        conference: bool,
+        attachments: bool,
+    ) -> Vec<QueryItem> {
         let mut items = vec![query_item(
             "sendUpdates",
             GoogleWriteMapper::send_updates(notify),
@@ -149,7 +153,11 @@ impl GoogleCalendarSource {
         Ok(calendar)
     }
 
-    pub(crate) fn mapped(&self, data: &[u8], calendar: &CalendarDescriptor) -> Outcome<CalendarEvent> {
+    pub(crate) fn mapped(
+        &self,
+        data: &[u8],
+        calendar: &CalendarDescriptor,
+    ) -> Outcome<CalendarEvent> {
         self.mapped_dto(&decode_response::<GoogleEventDTO>(data)?, calendar)
     }
 
@@ -553,7 +561,6 @@ impl GoogleCalendarSource {
         }
         .into())
     }
-
 }
 
 #[async_trait]

@@ -1,8 +1,8 @@
 //! Shared helpers of the Microsoft tests: Swift's `Harness.swift` (the client and source harnesses, the error builder,
 //! the calendars JSON) and the event builder of `MapperTests.swift`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
@@ -12,10 +12,10 @@ use calendar_core::connection::{
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::time::{DateInterval, Sleeper};
 use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
-use calendar_test_support::sleep_recorder::SleepRecorder;
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
+use calendar_test_support::sleep_recorder::SleepRecorder;
 use serde_json::{Map, Value, json};
 
 use crate::api_client::GraphApiClient;

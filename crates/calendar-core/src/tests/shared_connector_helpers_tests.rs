@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 use crate::connection::{InMemorySyncStateStore, SyncStateStore};
 use crate::failure::{Failure, Outcome};
 use crate::model::{Attendee, AttendeeRole, Participation, ResponseStatus};
-use crate::shared_connector_helpers::{
-    PendingSyncState, decode_response, detect_calendar_changes,
-};
+use crate::shared_connector_helpers::{PendingSyncState, decode_response, detect_calendar_changes};
 use crate::source_types::{CalendarChange, SourceError};
 use crate::write::types::{EventRef, RecurrenceScope};
 

@@ -17,10 +17,7 @@ fn unreserved_policy_escapes_plus_slash_space_percent_ampersand_and_unicode() {
 #[test]
 fn query_policy_keeps_plus_and_slash_and_escapes_the_rest() {
     assert_eq!(encode_query("a+b/c"), "a+b/c");
-    assert_eq!(
-        encode_query("!$'()*+,-./:;?@_~"),
-        "!$'()*+,-./:;?@_~"
-    );
+    assert_eq!(encode_query("!$'()*+,-./:;?@_~"), "!$'()*+,-./:;?@_~");
     assert_eq!(encode_query(" +/%&"), "%20+/%25%26");
     assert_eq!(encode_query("a=b#c"), "a%3Db%23c");
     assert_eq!(encode_query("é"), "%C3%A9");
@@ -39,5 +36,8 @@ fn policies_agree_on_alphanumerics_and_differ_on_plus_and_slash() {
             assert!(is_query_allowed(byte));
         }
     }
-    assert_eq!(encode_with("a1b2", |byte| byte.is_ascii_digit()), "%611%622");
+    assert_eq!(
+        encode_with("a1b2", |byte| byte.is_ascii_digit()),
+        "%611%622"
+    );
 }

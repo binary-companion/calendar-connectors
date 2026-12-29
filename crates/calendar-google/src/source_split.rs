@@ -437,5 +437,4 @@ impl GoogleCalendarSource {
             }
         }
     }
-
 }

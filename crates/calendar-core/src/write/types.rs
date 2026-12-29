@@ -221,7 +221,8 @@ impl WriteValidation {
             && series == reference.event_id
         {
             return Err(WriteError::Invalid(
-                "this is a recurring series; use .allInSeries or read the occurrence first".to_string(),
+                "this is a recurring series; use .allInSeries or read the occurrence first"
+                    .to_string(),
             ));
         }
         Ok(())

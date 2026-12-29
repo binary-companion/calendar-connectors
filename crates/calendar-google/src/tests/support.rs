@@ -1,8 +1,8 @@
 //! Shared helpers of the Google tests: the Swift `Harness` (`SourceTests.swift`), its JSON builders and the response
 //! builders of `calendar-test-support`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
@@ -14,10 +14,10 @@ use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::time::{DateInterval, Sleeper};
 use calendar_core::write::types::WriteError;
 use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
-use calendar_test_support::sleep_recorder::SleepRecorder;
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
+use calendar_test_support::sleep_recorder::SleepRecorder;
 use serde_json::{Value, json};
 
 use crate::api_client::GoogleApiClient;
