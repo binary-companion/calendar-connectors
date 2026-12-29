@@ -1,6 +1,6 @@
 # calendar-connectors: Rust API reference
 
-This reference and its examples describe the Rust API for the planned Connector `3.0.0` release from `main`.
+This reference and its examples describe the Rust API for the current Connector `3.0` line released from `main`.
 For the published `2.x` Rust API, use the reference at your release tag. The historical `1.x` Swift package is
 covered by [behaviour-contract-1x.md](behaviour-contract-1x.md), not by this reference.
 For the full item-level reference build the rustdoc: `cargo doc --no-deps --workspace --open`. Every public item
@@ -29,13 +29,12 @@ It is deliberately small on the outside:
 **The crates are not on crates.io**, and nothing in the repository promises that they will be: every crate has
 `publish = false`, and the crate `version` fields read `0.0.0`. The version of the library is the **git tag** of the
 repository. To install the published 2.x line, use a stable 2.x tag such as `2.0.12` and the documentation at
-that tag. The examples below target the 3.0 API, not 2.x. After `3.0.0` is published,
-use these dependency lines:
+that tag. The examples below target the 3.0 API, not 2.x. Use a published 3.0 tag, such as `3.0.4`:
 
 ```toml
 [dependencies]
-calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
-calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
+calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.4" }
+calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.4" }
 ```
 
 Use the same published tag for every `calendar-*` crate you depend on. Check the repository's releases page for
@@ -483,8 +482,8 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 
 ## 10. Versions and the compatibility promise
 
-- **Stable releases.** Rust releases use immutable `X.Y.Z` tags from `main`. Published `2.x` tags remain available;
-  `3.0.0` is planned, not published by this branch. `1.x` tags are the legacy Swift line. The manual `v2` Rust alpha
+- **Stable releases.** Rust releases use immutable `X.Y.Z` tags from `main`. Published `2.x` and `3.0` tags remain
+  available. `1.x` tags are the legacy Swift line. The manual `v2` Rust alpha
   path (for example `2.0.0-alpha.1`) predates stable Rust on `main` and is not the 3.0 release path.
 - **Within a major version.** A release must drop into an existing host with no change to the host: additions are
   allowed; removing, renaming or retyping a public item, changing a value or a meaning, or modifying a persisted-format
@@ -497,7 +496,7 @@ authorization codes and subscription links out of their errors and `Debug` outpu
 - **Toolchain.** The pinned toolchain is raised only by a reviewed pull request, together with `timetug-shared`.
   Treat a rise of `rust-version` as something to read in the release notes.
 
-### Breaking changes planned for 3.0
+### Breaking changes in 3.0
 
 The public time API uses the library's own `Timestamp` and owned `Zone` operations, not Jiff types.
 `UrlString` provides relative URL resolution without exposing the URL parser's type.

@@ -8,7 +8,7 @@ In `crates/`: `calendar-core` (model, connector and source traits, stores, recur
 
 ## Use (Rust)
 
-The crates are not published to a registry. Pin every `calendar-*` dependency to the same published git tag. For stable 2.x, use a tag such as [`2.0.12`](https://github.com/binary-companion/calendar-connectors/tree/2.0.12) and its documentation. This branch's [API reference](docs/api.md) and runnable examples describe the planned 3.0 release, not a published 3.0 tag. Build and test the checkout with `cargo test --workspace --locked` (the toolchain is pinned in `rust-toolchain.toml`). A host implements `HttpTransport`, `CredentialStore`, `SyncStateStore` and the OAuth interaction, then builds a connector kind such as `GoogleConnectorKind::new(...)`.
+The crates are not published to a registry. Pin every `calendar-*` dependency to the same published git tag. For stable 2.x, use a tag such as [`2.0.12`](https://github.com/binary-companion/calendar-connectors/tree/2.0.12) and its documentation. For the published 3.0 line, use a stable tag such as [`3.0.4`](https://github.com/binary-companion/calendar-connectors/tree/3.0.4) and the [API reference](docs/api.md) at that tag; this branch's reference and runnable examples describe the current API. Build and test the checkout with `cargo test --workspace --locked` (the toolchain is pinned in `rust-toolchain.toml`). A host implements `HttpTransport`, `CredentialStore`, `SyncStateStore` and the OAuth interaction, then builds a connector kind such as `GoogleConnectorKind::new(...)`.
 
 ## Legacy use (Swift package, 1.x tags)
 
@@ -20,9 +20,9 @@ The crates are not published to a registry. Pin every `calendar-*` dependency to
 
 ## Releases
 
-Stable releases use `X.Y.Z` tags and GitHub releases from `main`. Ordinary docs-only pushes skip publication. On the normal release path, the highest `semver:*` label among pull requests merged since the latest stable tag chooses the bump (patch by default). Published tags are immutable. After publication the workflow notifies only [`timetug-shared`](https://github.com/binary-companion/timetug-shared) through `library-released`. That dispatch does not publish Shared or either app, and a cross-major Connector adoption in Shared requires a separate reviewed change. The planned `3.0.0` follows the stable `main` path and requires owner approval.
+Stable releases use `X.Y.Z` tags and GitHub releases from `main`. Ordinary docs-only pushes skip publication. On the normal release path, the highest `semver:*` label among pull requests merged since the latest stable tag chooses the bump (patch by default). Published tags are immutable. After publication the workflow notifies only [`timetug-shared`](https://github.com/binary-companion/timetug-shared) through `library-released`. That dispatch does not publish Shared or either app, and a cross-major Connector adoption in Shared requires a separate reviewed change. The 3.0 line follows the stable `main` path; a new major release requires owner approval.
 
-Historically, Rust prereleases such as `2.0.0-alpha.1` were cut by manual dispatch on `v2`. That separate prerelease path does not notify dependents and is not used for 3.0.
+Historically, Rust prereleases such as `2.0.0-alpha.1` were cut by manual dispatch on `v2`. That separate prerelease path does not notify dependents and is not used for the 3.0 line.
 
 ## License
 
