@@ -7,13 +7,21 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
-use crate::connection::{ConnectionId, SyncStateStore, lock};
+use crate::connection::{
+    ConnectionId, SyncStateStore, SyncStateUpdate, apply_sync_state_updates, lock,
+    set_sync_state_token,
+};
+use crate::failure::{Failure, Outcome};
 use crate::files::write_atomic;
 
 type State = BTreeMap<ConnectionId, BTreeMap<String, String>>;
 
 /// A `SyncStateStore` backed by one JSON file. A missing or unreadable file means "no tokens", so a source does
-/// a full bootstrap; write failures leave the in-memory state (and the next launch re-bootstraps).
+/// a full bootstrap.
+///
+/// The single-operation methods keep Swift's `try?` behavior: a write failure leaves the in-memory state and is
+/// ignored (and the next launch re-bootstraps). [`SyncStateStore::apply_updates`] instead writes the whole batch in
+/// one atomic replacement and reports a failure as `Failure::Host` without changing memory or the file.
 pub struct FileSyncStateStore {
     path: PathBuf,
     /// `None` until first used (Swift's lazily loaded optional).
@@ -39,14 +47,18 @@ impl FileSyncStateStore {
         })
     }
 
+    /// Writes the state and reports any directory, encoding or file failure.
+    fn write_state(&self, all: &State) -> Outcome<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(write_failure)?;
+        }
+        let data = serde_json::to_vec(all).map_err(write_failure)?;
+        write_atomic(&self.path, &data).map_err(write_failure)
+    }
+
     /// Writes the state; a failure is ignored, as Swift's `try?` does.
     fn commit(&self, all: &State) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(data) = serde_json::to_vec(all) {
-            let _ = write_atomic(&self.path, &data);
-        }
+        let _ = self.write_state(all);
     }
 }
 
@@ -63,20 +75,7 @@ impl SyncStateStore for FileSyncStateStore {
     async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
         let mut storage = lock(&self.storage);
         let all = self.current(&mut storage);
-        let mut scopes = all.get(connection_id).cloned().unwrap_or_default();
-        match token {
-            Some(token) => {
-                scopes.insert(scope.to_string(), token.to_string());
-            }
-            None => {
-                scopes.remove(scope);
-            }
-        }
-        if scopes.is_empty() {
-            all.remove(connection_id);
-        } else {
-            all.insert(connection_id.to_string(), scopes);
-        }
+        set_sync_state_token(all, token, connection_id, scope);
         self.commit(all);
     }
 
@@ -86,4 +85,20 @@ impl SyncStateStore for FileSyncStateStore {
         all.remove(connection_id);
         self.commit(all);
     }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let mut storage = lock(&self.storage);
+        let mut next = self.current(&mut storage).clone();
+        apply_sync_state_updates(&mut next, updates);
+        self.write_state(&next)?;
+        *storage = Some(next);
+        Ok(())
+    }
+}
+
+fn write_failure(error: impl std::fmt::Display) -> Failure {
+    Failure::Host(format!("could not write sync state: {error}"))
 }

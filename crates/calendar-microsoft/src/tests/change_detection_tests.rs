@@ -11,7 +11,9 @@ use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
 use serde_json::{Map, Value, json};
 
-use super::support::{SourceHarness, calendars_json_ids, graph_error, graph_event, ok};
+use super::support::{
+    FailingSyncStateStore, SourceHarness, calendars_json_ids, graph_error, graph_event, ok,
+};
 use crate::graph_time::GraphTime;
 use crate::source::MicrosoftCalendarSource;
 use crate::source_sync::DeltaState;
@@ -153,6 +155,66 @@ async fn a_poll_with_nothing_new_reports_nothing_and_keeps_the_baseline_date() {
     assert_eq!(h.source.check_for_changes().await, Ok(None));
     let state = stored_delta(&h.sync).await;
     assert!(state.baseline_date == baselined && state.link.as_str().ends_with("$deltatoken=t1"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_still_delivers_the_change_and_the_next_poll_repeats_it() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = SourceHarness::with_sync_store(
+        calendars_json_ids(&["cal1"]),
+        sync.clone(),
+        failing.clone(),
+    )
+    .await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+    let before = stored_delta(&sync).await;
+    failing.set_failing(true);
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(
+            vec![json!({"id": "x", "@removed": {"reason": "deleted"}})],
+            Some("t1"),
+            None,
+        )],
+    );
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert_eq!(stored_delta(&sync).await, before);
+    assert_eq!(
+        sync.token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref(),
+        Some("cal1")
+    );
+    failing.set_failing(false);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(stored_delta(&sync).await.link.as_str().ends_with("t1"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_with_nothing_to_deliver_is_reported() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = SourceHarness::with_sync_store(
+        calendars_json_ids(&["cal1"]),
+        sync.clone(),
+        failing.clone(),
+    )
+    .await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    failing.set_failing(true);
+    let result = h.source.check_for_changes().await;
+    assert!(matches!(result, Err(Failure::Host(_))), "{result:?}");
+    assert_eq!(sync.token("c1", "cal1").await, None);
 }
 
 #[tokio::test]

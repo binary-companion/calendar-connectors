@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::connection::{InMemorySyncStateStore, SyncStateStore};
+use crate::connection::{InMemorySyncStateStore, SyncStateStore, SyncStateUpdate};
 use crate::failure::{Failure, Outcome};
 use crate::model::{Attendee, AttendeeRole, Participation, ResponseStatus};
 use crate::shared_connector_helpers::{PendingSyncState, decode_response, detect_calendar_changes};
@@ -225,7 +226,7 @@ async fn pending_sync_state_reads_pending_writes_and_deletions_before_the_store(
     assert_eq!(base.token("c1", "a").await.as_deref(), Some("old"));
     view.set_token(None, "c1", "a").await;
     assert_eq!(view.token("c1", "a").await, None);
-    view.flush().await;
+    view.flush().await.unwrap();
     assert_eq!(base.token("c1", "a").await, None);
 }
 
@@ -252,7 +253,64 @@ async fn pending_sync_state_remove_all_hides_tokens_until_a_later_write_flushes(
     view.set_token(Some("after"), "c1", "b").await;
     assert_eq!(view.token("c1", "a").await, None);
     assert_eq!(view.token("c1", "b").await.as_deref(), Some("after"));
-    view.flush().await;
+    view.flush().await.unwrap();
     assert_eq!(base.token("c1", "a").await, None);
     assert_eq!(base.token("c1", "b").await.as_deref(), Some("after"));
+}
+
+struct FailingBatchSyncStateStore {
+    inner: InMemorySyncStateStore,
+    batch_calls: AtomicUsize,
+    legacy_writes: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl SyncStateStore for FailingBatchSyncStateStore {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        self.inner.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.legacy_writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.set_token(token, connection_id, scope).await;
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.legacy_writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.remove_all(connection_id).await;
+    }
+
+    async fn apply_updates(&self, _updates: &[SyncStateUpdate]) -> Outcome<()> {
+        self.batch_calls.fetch_add(1, Ordering::SeqCst);
+        Err(Failure::Host(
+            "disk full after the first update".to_string(),
+        ))
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn pending_sync_state_flush_reports_failure_as_one_batch_call() {
+    let inner = InMemorySyncStateStore::new();
+    inner.set_token(Some("old-a"), "c1", "a").await;
+    inner.set_token(Some("old-b"), "c1", "b").await;
+    let base = FailingBatchSyncStateStore {
+        inner,
+        batch_calls: AtomicUsize::new(0),
+        legacy_writes: AtomicUsize::new(0),
+    };
+    let view = PendingSyncState::new(&base);
+    view.set_token(Some("new-a"), "c1", "a").await;
+    view.set_token(None, "c1", "b").await;
+    view.set_token(Some("new-c"), "c1", "c").await;
+    assert_eq!(
+        view.flush().await,
+        Err(Failure::Host(
+            "disk full after the first update".to_string()
+        ))
+    );
+    assert_eq!(base.batch_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(base.legacy_writes.load(Ordering::SeqCst), 0);
+    assert_eq!(base.token("c1", "a").await.as_deref(), Some("old-a"));
+    assert_eq!(base.token("c1", "b").await.as_deref(), Some("old-b"));
+    assert_eq!(base.token("c1", "c").await, None);
 }

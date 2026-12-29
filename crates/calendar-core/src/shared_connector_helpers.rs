@@ -9,7 +9,7 @@ use std::task::Poll;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 
-use crate::connection::SyncStateStore;
+use crate::connection::{SyncStateStore, SyncStateUpdate};
 use crate::failure::{Failure, Outcome};
 use crate::model::{Attendee, Participation, ResponseStatus};
 use crate::source_types::{CalendarChange, SourceError};
@@ -97,19 +97,10 @@ pub fn decode_response<T: DeserializeOwned>(data: &[u8]) -> Outcome<T> {
 /// it.
 ///
 /// Reads see pending writes and deletions first. Discard the view to leave the underlying store unchanged after a
-/// failed poll.
+/// failed poll. Wrap a durable store, not another pending view: flushing moves updates one level only.
 pub struct PendingSyncState<'a> {
     base: &'a dyn SyncStateStore,
-    pending: Mutex<Vec<PendingWrite>>,
-}
-
-enum PendingWrite {
-    RemoveAll(String),
-    Set {
-        connection_id: String,
-        scope: String,
-        token: Option<String>,
-    },
+    pending: Mutex<Vec<SyncStateUpdate>>,
 }
 
 impl<'a> PendingSyncState<'a> {
@@ -121,28 +112,17 @@ impl<'a> PendingSyncState<'a> {
         }
     }
 
-    /// Consumes the view and writes every pending operation to the underlying store in the order it was recorded.
-    pub async fn flush(self) {
+    /// Consumes the view and sends every pending operation to the underlying store as one batch, in the order it
+    /// was recorded.
+    ///
+    /// Returns a store write failure unchanged. Stores that override [`SyncStateStore::apply_updates`] commit all
+    /// updates or none; the trait's compatibility default applies them one by one and cannot report failure.
+    pub async fn flush(self) -> Outcome<()> {
         let pending = self
             .pending
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        for write in pending {
-            match write {
-                PendingWrite::RemoveAll(connection_id) => {
-                    self.base.remove_all(&connection_id).await;
-                }
-                PendingWrite::Set {
-                    connection_id,
-                    scope,
-                    token,
-                } => {
-                    self.base
-                        .set_token(token.as_deref(), &connection_id, &scope)
-                        .await;
-                }
-            }
-        }
+        self.base.apply_updates(&pending).await
     }
 
     /// `Some` when a pending operation determines the answer, `None` when the base store must be read.
@@ -150,8 +130,12 @@ impl<'a> PendingSyncState<'a> {
         let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         for write in pending.iter().rev() {
             match write {
-                PendingWrite::RemoveAll(cleared) if cleared == connection_id => return Some(None),
-                PendingWrite::Set {
+                SyncStateUpdate::RemoveAll {
+                    connection_id: cleared,
+                } if cleared == connection_id => {
+                    return Some(None);
+                }
+                SyncStateUpdate::SetToken {
                     connection_id: written_connection,
                     scope: written_scope,
                     token,
@@ -178,7 +162,7 @@ impl SyncStateStore for PendingSyncState<'_> {
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(PendingWrite::Set {
+            .push(SyncStateUpdate::SetToken {
                 connection_id: connection_id.to_string(),
                 scope: scope.to_string(),
                 token: token.map(str::to_string),
@@ -189,7 +173,17 @@ impl SyncStateStore for PendingSyncState<'_> {
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(PendingWrite::RemoveAll(connection_id.to_string()));
+            .push(SyncStateUpdate::RemoveAll {
+                connection_id: connection_id.to_string(),
+            });
+    }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(updates);
+        Ok(())
     }
 }
 

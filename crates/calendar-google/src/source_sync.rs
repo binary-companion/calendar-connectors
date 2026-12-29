@@ -158,7 +158,11 @@ impl PollingCalendarSource for GoogleCalendarSource {
             |id| async move { Self::skip_missing(self.check_calendar(id, sync_state).await) },
         )
         .await?;
-        pending.flush().await;
-        Ok(change)
+        // A change is delivered even when its position could not be stored: the next poll repeats it. Withholding it
+        // would hide it for as long as the store cannot be written.
+        match (change, pending.flush().await) {
+            (None, Err(failure)) => Err(failure),
+            (change, _) => Ok(change),
+        }
     }
 }

@@ -2,14 +2,15 @@
 //! builders of `calendar-test-support`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     Connection, CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, SyncStateStore,
+    SyncStateUpdate,
 };
-use calendar_core::failure::Failure;
+use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
 use calendar_core::time::DateInterval;
 use calendar_core::write::types::WriteError;
@@ -67,6 +68,47 @@ pub(super) fn event_json_titled(id: &str, start: &str, summary: &str) -> Value {
     json!({"id": id, "summary": summary, "start": {"dateTime": start}, "end": {"dateTime": start}})
 }
 
+pub(super) struct FailingSyncStateStore {
+    inner: Arc<InMemorySyncStateStore>,
+    failing: AtomicBool,
+}
+
+impl FailingSyncStateStore {
+    pub(super) fn new(inner: Arc<InMemorySyncStateStore>) -> FailingSyncStateStore {
+        FailingSyncStateStore {
+            inner,
+            failing: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn set_failing(&self, failing: bool) {
+        self.failing.store(failing, Ordering::SeqCst);
+    }
+}
+
+#[async_trait::async_trait]
+impl SyncStateStore for FailingSyncStateStore {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        self.inner.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.inner.set_token(token, connection_id, scope).await;
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.inner.remove_all(connection_id).await;
+    }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        if self.failing.load(Ordering::SeqCst) && !updates.is_empty() {
+            Err(Failure::Host("sync state write failed".to_string()))
+        } else {
+            self.inner.apply_updates(updates).await
+        }
+    }
+}
+
 #[allow(dead_code)]
 pub(super) struct Harness {
     pub(super) transport: Arc<FakeTransport>,
@@ -97,6 +139,14 @@ impl Harness {
         Harness::build(list, sync, None).await
     }
 
+    pub(super) async fn with_sync_store(
+        list: Value,
+        sync: Arc<InMemorySyncStateStore>,
+        sync_for_source: Arc<dyn SyncStateStore>,
+    ) -> Harness {
+        Harness::build_with_sync(list, sync, sync_for_source, None).await
+    }
+
     /// `wrap` puts a decorator in front of the transport (which still records every request that reaches it).
     pub(super) async fn wrapped(
         list: Value,
@@ -114,6 +164,17 @@ impl Harness {
     async fn build(
         list: Value,
         sync: Arc<InMemorySyncStateStore>,
+        wrap: Option<Box<dyn FnOnce(Arc<FakeTransport>) -> Arc<dyn HttpTransport>>>,
+    ) -> Harness {
+        let sync_for_source: Arc<dyn SyncStateStore> = sync.clone();
+        Harness::build_with_sync(list, sync, sync_for_source, wrap).await
+    }
+
+    #[allow(clippy::type_complexity)]
+    async fn build_with_sync(
+        list: Value,
+        sync: Arc<InMemorySyncStateStore>,
+        sync_for_source: Arc<dyn SyncStateStore>,
         wrap: Option<Box<dyn FnOnce(Arc<FakeTransport>) -> Arc<dyn HttpTransport>>>,
     ) -> Harness {
         let transport = Arc::new(FakeTransport::new());
@@ -159,7 +220,7 @@ impl Harness {
         let source = GoogleCalendarSource::new(
             connection,
             api,
-            sync.clone() as Arc<dyn SyncStateStore>,
+            sync_for_source,
             ChangeMonitor::with_sleeper(yielding_sleeper()),
         );
         transport.route("users/me/calendarList", vec![ok(list)]);

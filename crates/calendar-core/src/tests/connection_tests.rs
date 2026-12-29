@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use crate::connection::{
     AuthorizationInteraction, AuthorizationMethod, Connection, ConnectorKind, ConnectorRegistry,
     CredentialStore, InMemoryCredentialStore, InMemorySyncStateStore, Platform, SyncStateStore,
+    SyncStateUpdate,
 };
 use crate::failure::{Failure, Outcome};
 use crate::source_types::{CalendarSource, SourceError};
@@ -56,6 +57,82 @@ async fn in_memory_sync_state_scopes_tokens_and_removes_all() {
     store.remove_all("c1").await;
     assert_eq!(store.token("c1", "calB").await, None);
     assert_eq!(store.token("c2", "calA").await.as_deref(), Some("t3"));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn in_memory_sync_state_applies_batches_in_order() {
+    let store = InMemorySyncStateStore::new();
+    store.set_token(Some("old"), "c1", "a").await;
+    store.set_token(Some("keep"), "c2", "x").await;
+    store
+        .apply_updates(&[
+            SyncStateUpdate::RemoveAll {
+                connection_id: "c1".to_string(),
+            },
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "b".to_string(),
+                token: Some("after".to_string()),
+            },
+            SyncStateUpdate::SetToken {
+                connection_id: "c2".to_string(),
+                scope: "x".to_string(),
+                token: None,
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(store.token("c1", "a").await, None);
+    assert_eq!(store.token("c1", "b").await.as_deref(), Some("after"));
+    assert_eq!(store.token("c2", "x").await, None);
+}
+
+#[derive(Default)]
+struct LegacyOnlySyncStateStore {
+    inner: InMemorySyncStateStore,
+}
+
+#[async_trait]
+impl SyncStateStore for LegacyOnlySyncStateStore {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        self.inner.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.inner.set_token(token, connection_id, scope).await;
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.inner.remove_all(connection_id).await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn sync_state_legacy_only_store_uses_the_compatibility_batch_default() {
+    let store = LegacyOnlySyncStateStore::default();
+    store.set_token(Some("old"), "c1", "a").await;
+    store.set_token(Some("keep"), "c2", "x").await;
+    store
+        .apply_updates(&[
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "a".to_string(),
+                token: Some("new".to_string()),
+            },
+            SyncStateUpdate::RemoveAll {
+                connection_id: "c1".to_string(),
+            },
+            SyncStateUpdate::SetToken {
+                connection_id: "c1".to_string(),
+                scope: "b".to_string(),
+                token: Some("after".to_string()),
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(store.token("c1", "a").await, None);
+    assert_eq!(store.token("c1", "b").await.as_deref(), Some("after"));
+    assert_eq!(store.token("c2", "x").await.as_deref(), Some("keep"));
 }
 
 // The revision rule of `InMemoryCredentialStore` (`CredentialStore` doc comment): a refresh token is rotated only
