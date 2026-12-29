@@ -93,10 +93,11 @@ pub fn decode_response<T: DeserializeOwned>(data: &[u8]) -> Outcome<T> {
     })
 }
 
-/// A per-poll view of a [`SyncStateStore`] that holds writes in memory until [`flush`](PendingSyncState::flush).
+/// A per-poll view of a [`SyncStateStore`] that holds writes in memory until [`flush`](PendingSyncState::flush) consumes
+/// it.
 ///
-/// Reads see pending writes and deletions first. Discard the view, or never call `flush`, to leave the underlying
-/// store unchanged after a failed poll.
+/// Reads see pending writes and deletions first. Discard the view to leave the underlying store unchanged after a
+/// failed poll.
 pub struct PendingSyncState<'a> {
     base: &'a dyn SyncStateStore,
     pending: Mutex<Vec<PendingWrite>>,
@@ -120,28 +121,12 @@ impl<'a> PendingSyncState<'a> {
         }
     }
 
-    /// Writes every pending operation to the underlying store in the order it was recorded.
-    pub async fn flush(&self) {
+    /// Consumes the view and writes every pending operation to the underlying store in the order it was recorded.
+    pub async fn flush(self) {
         let pending = self
             .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .map(|write| match write {
-                PendingWrite::RemoveAll(connection_id) => {
-                    PendingWrite::RemoveAll(connection_id.clone())
-                }
-                PendingWrite::Set {
-                    connection_id,
-                    scope,
-                    token,
-                } => PendingWrite::Set {
-                    connection_id: connection_id.clone(),
-                    scope: scope.clone(),
-                    token: token.clone(),
-                },
-            })
-            .collect::<Vec<_>>();
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         for write in pending {
             match write {
                 PendingWrite::RemoveAll(connection_id) => {

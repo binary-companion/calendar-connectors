@@ -11,13 +11,14 @@ use calendar_core::connection::{
 };
 use calendar_core::failure::Failure;
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
-use calendar_core::time::{DateInterval, Sleeper};
+use calendar_core::time::DateInterval;
 use calendar_core::write::types::WriteError;
 use calendar_oauth::{AccessTokenProvider, OAuthTokens, RefreshFunction};
 use calendar_test_support::fake_transport::{
     FakeTransport, TestNow, json_response, json_response_with_headers, text_response,
 };
 use calendar_test_support::sleep_recorder::SleepRecorder;
+pub(super) use calendar_test_support::sleep_recorder::{instant_sleeper, yielding_sleeper};
 use serde_json::{Value, json};
 
 use crate::api_client::GoogleApiClient;
@@ -64,21 +65,6 @@ pub(super) fn event_json(id: &str, start: &str) -> Value {
 
 pub(super) fn event_json_titled(id: &str, start: &str, summary: &str) -> Value {
     json!({"id": id, "summary": summary, "start": {"dateTime": start}, "end": {"dateTime": start}})
-}
-
-/// A sleeper that returns at once and records nothing.
-pub(super) fn instant_sleeper() -> Sleeper {
-    Arc::new(|_| Box::pin(async { Ok(()) }))
-}
-
-/// A sleeper that only yields to the runtime, so a polling monitor on a single-threaded runtime lets other tasks run.
-pub(super) fn yielding_sleeper() -> Sleeper {
-    Arc::new(|_| {
-        Box::pin(async {
-            tokio::task::yield_now().await;
-            Ok(())
-        })
-    })
 }
 
 #[allow(dead_code)]

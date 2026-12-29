@@ -1,4 +1,4 @@
-//! A sleeper that records the seconds it was asked to sleep.
+//! Sleepers for tests: one records durations, one returns at once, and one yields to the runtime.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,4 +31,19 @@ impl SleepRecorder {
             Box::pin(async { Ok(()) })
         })
     }
+}
+
+/// A sleeper that returns at once and records nothing.
+pub fn instant_sleeper() -> Sleeper {
+    Arc::new(|_| Box::pin(async { Ok(()) }))
+}
+
+/// A sleeper that only yields to the runtime, so a polling monitor on a single-threaded runtime lets other tasks run.
+pub fn yielding_sleeper() -> Sleeper {
+    Arc::new(|_| {
+        Box::pin(async {
+            tokio::task::yield_now().await;
+            Ok(())
+        })
+    })
 }
