@@ -6,6 +6,7 @@
 
 pub mod access_token_provider;
 pub mod access_token_supplying;
+pub mod authorized_request;
 pub mod external_access_token_provider;
 pub mod oauth;
 pub mod oauth_connections;

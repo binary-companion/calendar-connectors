@@ -394,8 +394,8 @@ async fn a_throttle_without_retry_after_backs_off_exponentially_with_jitter() {
 }
 
 #[tokio::test]
-async fn a_retry_after_that_is_not_a_finite_number_is_ignored() {
-    for text in ["soon", "inf", "NaN", ""] {
+async fn a_retry_after_that_is_not_a_usable_number_is_ignored() {
+    for text in ["soon", "inf", "NaN", "", "-1"] {
         let h = ClientHarness::new().await;
         h.transport.route(
             "me",
