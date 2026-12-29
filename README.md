@@ -1,6 +1,7 @@
 # calendar-connectors
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/binary-companion/calendar-connectors/badge)](https://scorecard.dev/viewer/?uri=github.com/binary-companion/calendar-connectors)
+[![OSPS Baseline](https://github.com/binary-companion/calendar-connectors/actions/workflows/osps-baseline.yml/badge.svg?branch=main)](https://github.com/binary-companion/calendar-connectors/actions/workflows/osps-baseline.yml)
 
 A portable library that reads and writes calendars through Google, Microsoft Graph, CalDAV (including iCloud) and iCalendar links, with one event model. The stable Rust line releases from `main`: eight crates in a Cargo workspace, with no Swift left. The historical 1.x Swift package is available from its release tags. The Rust crates build and pass their tests on macOS, Linux, Windows x64 and Windows ARM64 (all four run in CI).
 
