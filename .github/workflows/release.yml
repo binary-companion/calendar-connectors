@@ -151,11 +151,21 @@ jobs:
           git archive --format=tar.gz --prefix="calendar-connectors-${VERSION}/" -o "dist/${archive}" "$SHA"
           (cd dist && sha256sum "${archive}" > SHA256SUMS)
           cat dist/SHA256SUMS
-      - name: Sign the checksum manifest with Sigstore
+      - name: Install pinned cosign
         if: steps.version.outputs.version != ''
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v3.1.5
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/cosign-tools"
+          mkdir -p "$tools"
+          version=3.1.7
+          file=cosign-linux-amd64
+          base="https://github.com/sigstore/cosign/releases/download/v${version}"
+          curl -fsSL -o "$tools/$file" "$base/$file"
+          curl -fsSL -o "$tools/cosign_checksums.txt" "$base/cosign_checksums.txt"
+          (cd "$tools" && grep " $file$" cosign_checksums.txt | sha256sum -c -)
+          chmod +x "$tools/$file"
+          ln -sf "$tools/$file" "$tools/cosign"
+          echo "$tools" >> "$GITHUB_PATH"
       - name: Sign SHA256SUMS
         if: steps.version.outputs.version != ''
         run: |

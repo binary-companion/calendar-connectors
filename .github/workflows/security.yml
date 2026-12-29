@@ -14,6 +14,7 @@ permissions: {}
 
 jobs:
   sca:
+    name: sca
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,13 +24,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan dependencies with OSV-Scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b7e784d42d6abb3382061ad6219ec31318d506ec # v2.8.1
-        with:
-          scan-args: |-
-            --recursive
-            ./
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src \
+            ghcr.io/google/osv-scanner-action:v2.8.1@sha256:126ac5c936e5bb0180f012faec3e6916e57fcf505dc333c6b5024fa9f7c19de9 \
+            --recursive ./
 
   sast:
+    name: sast
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,13 +40,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan source with Semgrep
-        uses: docker://semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
-        with:
-          args: >-
-            semgrep scan
-            --config p/rust
-            --config p/secrets
-            --severity ERROR
-            --error
-            --metrics=off
-            .
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src \
+            semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+            semgrep scan --config p/rust --config p/secrets \
+              --severity ERROR --error --metrics=off --no-git-ignore .
