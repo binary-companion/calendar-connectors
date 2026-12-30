@@ -488,4 +488,22 @@ git -C "$R" merge -q --no-ff -m "merge v2" v2 || fail "P7: the second merge of v
 run_step ""
 check "cutover merge without a label" 0 "version=1.8.5" "$(git -C "$R" rev-list --count 1.8.4..HEAD)"
 
+# A failed run rerun after a later commit was released: its old history does not show that release, so without a check
+# it computes that version again, or a lower one, and publishes old code. Nothing is released.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.1
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a release" 0 "version=" 0
+grep -q '^::notice::1.0.1 ' "$STUB/stdout" || fail "rerun older than a release: the notice does not name 1.0.1"
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.1.0
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a minor release" 0 "version=" 0
+# ...also when the old run was a dispatch with a version,
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.2
+git -C "$R" checkout -q "$old"; run_step "1.0.1"
+check "rerun of an override older than a release" 0 "version=" 0
+# ...while a later tag that is not a version does not count.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 2.0.0-alpha.1
+git -C "$R" checkout -q "$old"; run_step ""
+check "a later prerelease tag does not count" 0 "version=1.0.1" 1
+
 echo PASS
