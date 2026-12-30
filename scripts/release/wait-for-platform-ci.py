@@ -18,6 +18,8 @@ PLATFORM_JOBS = ('macos', 'linux', 'windows-x64', 'windows-arm64', 'rust-targets
 # A hosted macOS runner can take a long time to be assigned.
 TIMEOUT_SECONDS = 3 * 60 * 60
 INTERVAL_SECONDS = 60
+# A hung query would otherwise hold the release past its own timeout.
+QUERY_TIMEOUT_SECONDS = 60
 
 
 def wait(fetch, timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS, clock=time.monotonic, sleep=time.sleep):
@@ -44,7 +46,8 @@ def wait(fetch, timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS, clock=time.m
 
 
 def gh_api(path):
-    return json.loads(subprocess.run(['gh', 'api', path], check=True, capture_output=True, text=True).stdout)
+    result = subprocess.run(['gh', 'api', path], check=True, capture_output=True, text=True, timeout=QUERY_TIMEOUT_SECONDS)
+    return json.loads(result.stdout)
 
 
 def ci_jobs(repo, sha):

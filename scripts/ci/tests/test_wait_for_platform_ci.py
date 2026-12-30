@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'release' / 'wait-for-platform-ci.py'
@@ -65,6 +66,11 @@ class WaitForPlatformCi(unittest.TestCase):
 
     def test_a_failing_query_is_retried(self):
         self.assertIsNone(run(RuntimeError('API down'), jobs()))
+
+    def test_a_hanging_query_is_abandoned(self):
+        with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(stdout='{}')) as ran:
+            gate.gh_api('repos/o/r')
+        self.assertLessEqual(ran.call_args.kwargs['timeout'], 120)
 
     def test_the_gate_names_every_platform_job(self):
         self.assertEqual(set(gate.PLATFORM_JOBS),
