@@ -2,6 +2,7 @@
 //! iCalendar builders the tests share, and the harness that builds a source against it.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -9,7 +10,8 @@ use calendar_core::Timestamp;
 use calendar_core::change_monitor::ChangeMonitor;
 use calendar_core::connection::{
     AuthorizationInteraction, Connection, CredentialField, CredentialStore,
-    InMemoryCredentialStore, InMemorySyncStateStore, OAuthRedirectSession,
+    InMemoryCredentialStore, InMemorySyncStateStore, OAuthRedirectSession, SyncStateStore,
+    SyncStateUpdate,
 };
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::http::{HttpRequest, HttpResponse, HttpTransport};
@@ -824,16 +826,20 @@ pub(crate) struct CalDavHarness {
     pub server: Arc<FakeCalDavServer>,
     pub credentials: Arc<InMemoryCredentialStore>,
     pub sync: Arc<InMemorySyncStateStore>,
+    /// The store a source is given: `sync` unless a test puts a failing one in front of it.
+    pub source_sync: Arc<dyn SyncStateStore>,
     pub uuids: Arc<UuidSequence>,
     pub now: TestNow,
 }
 
 impl CalDavHarness {
     pub(crate) fn new() -> CalDavHarness {
+        let sync = Arc::new(InMemorySyncStateStore::new());
         CalDavHarness {
             server: Arc::new(FakeCalDavServer::new()),
             credentials: Arc::new(InMemoryCredentialStore::new()),
-            sync: Arc::new(InMemorySyncStateStore::new()),
+            source_sync: sync.clone(),
+            sync,
             uuids: Arc::new(UuidSequence::default()),
             now: TestNow::new(Timestamp::from_second(1_790_000_000).unwrap()),
         }
@@ -904,13 +910,55 @@ impl CalDavHarness {
             account,
             client,
             CalendarProvider::icloud(),
-            self.sync.clone(),
+            self.source_sync.clone(),
             ChangeMonitor::new(60.0, 900.0, instant_sleeper()),
             self.now.provider(),
             harness_default_zone(),
         );
         settings.make_uuid = Arc::new(move || uuids.next());
         CalDavCalendarSource::new(settings)
+    }
+}
+
+/// Refuses every non-empty batch while `set_failing(true)`, like a file store that cannot write.
+pub(crate) struct FailingSyncStateStore {
+    inner: Arc<InMemorySyncStateStore>,
+    failing: AtomicBool,
+}
+
+impl FailingSyncStateStore {
+    pub(crate) fn new(inner: Arc<InMemorySyncStateStore>) -> FailingSyncStateStore {
+        FailingSyncStateStore {
+            inner,
+            failing: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn set_failing(&self, failing: bool) {
+        self.failing.store(failing, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl SyncStateStore for FailingSyncStateStore {
+    async fn token(&self, connection_id: &str, scope: &str) -> Option<String> {
+        self.inner.token(connection_id, scope).await
+    }
+
+    async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
+        self.inner.set_token(token, connection_id, scope).await;
+    }
+
+    async fn remove_all(&self, connection_id: &str) {
+        self.inner.remove_all(connection_id).await;
+    }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        if self.failing.load(Ordering::SeqCst) && !updates.is_empty() {
+            Err(Failure::Host("sync state write failed".to_string()))
+        } else {
+            self.inner.apply_updates(updates).await
+        }
     }
 }
 
