@@ -47,6 +47,15 @@ check(document.get('concurrency') == {'group': 'release', 'cancel-in-progress': 
       "the release concurrency group must keep cancel-in-progress: false and add queue: max, so a docs push "
       "no longer replaces a pending code release (and its semver labels)")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
+names = [step.get('name') for step in job['steps']]
+gate_name, create_name = 'Wait for the platform CI jobs', 'Create the tag and the release'
+check(gate_name in names and create_name in names and names.index(gate_name) < names.index(create_name),
+      "job publish must wait for the platform CI jobs before it creates the tag and the release")
+waiting = next((step for step in job['steps'] if step.get('name') == gate_name), {})
+check(waiting.get('run') == 'scripts/release/wait-for-platform-ci.py' and 'continue-on-error' not in waiting
+      and waiting.get('if') == "steps.version.outputs.version != ''",
+      "the platform CI wait must run the gate script for every release and fail the job when it fails")
+check(job.get('permissions', {}).get('actions') == 'read', "job publish needs actions: read to see the CI jobs")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
 check(len(checkout) == 1, "job publish must have exactly one checkout step")
 check(re.search(r'@[0-9a-f]{40}$', checkout[0]['uses'].split()[0]), "checkout must be pinned to a commit SHA")

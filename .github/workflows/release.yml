@@ -84,6 +84,7 @@ jobs:
       contents: write
       id-token: write
       pull-requests: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -132,6 +133,14 @@ jobs:
                echo "version=" >> "$GITHUB_OUTPUT" ;;
             *) exit "$status" ;;
           esac
+      # CI runs beside this workflow, not before it. Nothing is tagged until every platform job passed for this commit.
+      - name: Wait for the platform CI jobs
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/release/wait-for-platform-ci.py
       - name: Create the tag and the release
         if: steps.version.outputs.version != ''
         env:
