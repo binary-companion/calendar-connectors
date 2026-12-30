@@ -44,3 +44,9 @@ incident handling follow [SECURITY.md](SECURITY.md) and
 
 Changes to this policy are made by pull request and are visible in the public
 repository history.
+
+## Non-author approval
+
+This project has a single maintainer, so non-author approval cannot currently be met: the maintainer bypasses
+the one-approval ruleset rule to merge their own work. When a second maintainer joins, that bypass will be
+removed and non-author approval will be enforced for every change to the primary branch.
