@@ -106,7 +106,12 @@ jobs:
           latest="$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --merged "$SHA" --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
           # An old run rerun after a later commit was released: that release is not in this commit's history, so the
           # version computed here could be the one it already has, or a lower one. Its release contains this commit.
-          later="$(git tag --contains "$SHA" --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF -f <(git tag --points-at "$SHA") | head -1 || true)"
+          # Only tags on main count: a version tag on a side branch that never reached main must not stop a release.
+          # origin/main is the current main; on a rerun the local main branch can still point at the old commit.
+          main_ref=refs/remotes/origin/main
+          git rev-parse -q --verify "$main_ref" >/dev/null || main_ref=refs/heads/main
+          git rev-parse -q --verify "$main_ref" >/dev/null || { echo "::error::no main branch to check later releases against"; exit 1; }
+          later="$(git tag --merged "$main_ref" --contains "$SHA" --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF -f <(git tag --points-at "$SHA") | head -1 || true)"
           if [ -n "$later" ]; then
             echo "::notice::$later was released from a later commit that contains this one; nothing to release."
             echo "version=" >> "$GITHUB_OUTPUT"

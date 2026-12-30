@@ -505,5 +505,11 @@ check "rerun of an override older than a release" 0 "version=" 0
 new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 2.0.0-alpha.1
 git -C "$R" checkout -q "$old"; run_step ""
 check "a later prerelease tag does not count" 0 "version=1.0.1" 1
+# ...and a version tag on a side branch that never reached main does not count either.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" checkout -q -b side; commit on-side; tag 9.0.0
+git -C "$R" checkout -q main; commit two
+git -C "$R" checkout -q "$old"; run_step ""
+check "a side-branch tag does not stop a rerun" 0 "version=1.0.1" 1
 
 echo PASS
