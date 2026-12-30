@@ -105,6 +105,7 @@ impl PollingCalendarSource for CalDavCalendarSource {
     /// One `PROPFIND` on the home; a `sync-collection` only for calendars whose token moved, so a token bump without a
     /// change is not reported. The first call stores the baseline and returns `None`.
     async fn check_for_changes(&self) -> Outcome<Option<CalendarChange>> {
+        let _polling = self.polling.lock().await;
         let calendars = self.load_calendars().await?;
         let owner = self.connection.connection_id.clone();
         let signature = Self::signature(&calendars);

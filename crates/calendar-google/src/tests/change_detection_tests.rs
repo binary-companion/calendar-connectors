@@ -7,6 +7,7 @@ use std::time::Duration;
 use calendar_core::connection::{InMemorySyncStateStore, SyncStateStore};
 use calendar_core::failure::Failure;
 use calendar_core::source_types::{CalendarChange, CalendarSource, SourceError};
+use calendar_test_support::in_flight_probe::InFlightProbe;
 use serde_json::json;
 
 use super::support::{FailingSyncStateStore, Harness, list_json, ok, status};
@@ -473,4 +474,69 @@ async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
         token(&sync, "_calendars").await.as_deref(),
         Some("me@x.com")
     );
+}
+
+#[tokio::test]
+async fn overlapping_checks_run_one_after_the_other() {
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let held = slot.clone();
+    let h = Harness::wrapped(list_json(&["me@x.com"]), move |base| {
+        let probe = Arc::new(InFlightProbe::new(
+            base,
+            Duration::from_millis(10),
+            "/events",
+        ));
+        *held.lock().unwrap() = Some(probe.clone());
+        probe
+    })
+    .await;
+    h.transport.route(
+        ME,
+        vec![
+            ok(json!({"items": [], "nextSyncToken": "m1"})),
+            ok(json!({"items": [{"id": "e1"}], "nextSyncToken": "m2"})),
+            ok(json!({"items": [], "nextSyncToken": "m3"})),
+        ],
+    );
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    let (first, second) = tokio::join!(check(&h), check(&h));
+    assert_eq!(first.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(second.unwrap(), None);
+    let requests = h.transport.requests_matching(ME);
+    assert!(requests[1].url.as_str().contains("syncToken=m1"));
+    assert!(requests[2].url.as_str().contains("syncToken=m2"));
+    assert_eq!(slot.lock().unwrap().as_ref().unwrap().peak(), 1);
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m3"));
+}
+
+#[tokio::test]
+async fn an_expired_token_whose_rebootstrap_is_skipped_keeps_the_old_token() {
+    for refused in [
+        status(json!({"error": {"code": 404}}), 404),
+        status(
+            json!({"error": {"code": 403, "errors": [{"reason": "forbidden"}]}}),
+            403,
+        ),
+    ] {
+        let h = Harness::with_list(list_json(&["me@x.com"])).await;
+        h.transport
+            .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+        assert_eq!(check(&h).await.unwrap(), None);
+
+        h.transport
+            .route(ME, vec![refused, ok(json!({"nextSyncToken": "m-new"}))]);
+        h.transport.route(
+            "syncToken=m1",
+            vec![
+                status(json!({"error": {"code": 410}}), 410),
+                status(json!({"error": {"code": 410}}), 410),
+            ],
+        );
+        assert_eq!(check(&h).await.unwrap(), None);
+        assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m1"));
+
+        assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+        assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m-new"));
+    }
 }

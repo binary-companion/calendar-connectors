@@ -152,6 +152,12 @@ impl MicrosoftCalendarSource {
         let Some(url) = new_link.as_deref().and_then(UrlString::parse) else {
             return Err(SourceError::InvalidResponse("no deltaLink".to_string()).into());
         };
+        // Before the new link is stored: a renewal that is refused (and skipped) must leave the old link, or the changes
+        // this poll found would never be reported.
+        if seconds_between(delta.baseline_date, (self.now)()) > Self::WINDOW_RENEWAL {
+            self.baseline(calendar_id, sync_state).await?;
+            return Ok(true);
+        }
         let state = DeltaState {
             baseline_date: delta.baseline_date,
             link: url,
@@ -163,10 +169,6 @@ impl MicrosoftCalendarSource {
                 calendar_id,
             )
             .await;
-        if seconds_between(delta.baseline_date, (self.now)()) > Self::WINDOW_RENEWAL {
-            self.baseline(calendar_id, sync_state).await?;
-            return Ok(true);
-        }
         Ok(any_items)
     }
 }
@@ -175,6 +177,7 @@ impl MicrosoftCalendarSource {
 impl PollingCalendarSource for MicrosoftCalendarSource {
     /// One incremental check. The first call for a calendar takes its baseline and reports nothing.
     async fn check_for_changes(&self) -> Outcome<Option<CalendarChange>> {
+        let _polling = self.polling.lock().await;
         let calendar_ids: Vec<String> = self
             .load_calendars(false)
             .await?

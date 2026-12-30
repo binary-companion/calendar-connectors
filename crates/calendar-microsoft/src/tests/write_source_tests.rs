@@ -1,5 +1,8 @@
 //! Port of `WriteSourceTests.swift`.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::http::{HttpRequest, HttpResponse};
@@ -16,11 +19,12 @@ use serde_json::json;
 
 use super::fake_graph::GraphServerHarness;
 use super::support::{
-    SourceHarness, body_json, decode_event, expect_write_error, graph_error, graph_error_message,
-    graph_event, ok, status,
+    SourceHarness, body_json, calendars_json, decode_event, expect_write_error, graph_error,
+    graph_error_message, graph_event, ok, status,
 };
 use crate::event_mapper::GraphEventMapper;
 use calendar_test_support::hand_patch;
+use calendar_test_support::in_flight_probe::InFlightProbe;
 
 const EVENT_PATH: &str = "cal1/events/ev1";
 
@@ -655,4 +659,44 @@ async fn an_unwritable_field_is_refused_before_any_request() {
             .await,
     );
     assert!(h.transport.requests_matching("cal1/events").is_empty());
+}
+
+#[tokio::test]
+async fn overlapping_creates_keep_their_own_events_and_transaction_ids() {
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let held = slot.clone();
+    // The lost reply makes one of the two inserts retry while the other is in flight.
+    let h = SourceHarness::wrapped(calendars_json(), move |base| {
+        let probe = Arc::new(InFlightProbe::new(
+            base,
+            Duration::from_millis(10),
+            "/events",
+        ));
+        *held.lock().unwrap() = Some(probe.clone());
+        probe
+    })
+    .await;
+    h.transport.route(
+        "cal1/events",
+        vec![
+            timeout(),
+            status(graph_event("second", json!({})), 201),
+            status(graph_event("first", json!({})), 201),
+        ],
+    );
+    let (one, two) = (draft(None), draft(None));
+    let (first, second) = tokio::join!(
+        h.source.create(&one, "cal1", NotifyPolicy::None),
+        h.source.create(&two, "cal1", NotifyPolicy::None)
+    );
+    let mut ids = [first.unwrap().event_id, second.unwrap().event_id];
+    ids.sort();
+    assert_eq!(ids, ["first", "second"]);
+    assert_eq!(slot.lock().unwrap().as_ref().unwrap().peak(), 2);
+    let posts = sent(&h, "POST", "cal1/events");
+    assert_eq!(posts.len(), 3);
+    let ids: Vec<_> = posts.iter().map(transaction_id).collect();
+    assert!(ids[0].is_string() && ids[1].is_string());
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[2]);
 }

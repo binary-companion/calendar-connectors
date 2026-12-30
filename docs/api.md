@@ -56,7 +56,7 @@ Add only what you need. Dependencies point downward: `calendar-core` depends on 
 | Crate | What it is for | Main public items | Depends on |
 |---|---|---|---|
 | `calendar-core` | The model and every seam. Start here. | `model` (`CalendarEvent`, `CalendarDescriptor`, `Attendee`, `Reminder`, `ConferenceInfo`, ...); `source_types` (`CalendarSource`, `PollingCalendarSource`, `SeriesSource`, `SourceError`, `CalendarChange`, `SourceCapabilities`); `connection` (`Connection`, `ConnectorKind`, `ConnectorRegistry`, `CredentialStore`, `SyncStateStore`, `SyncStateUpdate`, `AuthorizationInteraction`, in-memory stores); `http` (`HttpTransport`, `HttpRequest`, `HttpResponse`); `failure` (`Failure`, `Outcome`); `time` (`Zone`, `ZoneTransition`, `DateInterval`, `Now`, `Sleeper`); `recurrence` (`RecurrenceRule`, `RecurrenceSet`, `CalendarSeries`); `write` (`EventDraft`, `EventPatch`, `WritableCalendarSource`, `WriteError`); `external_tokens`; `diagnostic_log`; `file_connection_store`, `file_sync_state_store`; `change_monitor`; `shared_connector_helpers` (`PendingSyncState`, `run_bounded`); `percent_encoding` (`encode_unreserved`, `encode_query`) | external crates only |
-| `calendar-oauth` | OAuth 2.0 authorization-code flow with PKCE, token refresh, a coalescing access-token cache | `OAuthClient`, `OAuthConfig`, `OAuthTokens`, `AccessTokenProvider`, `ExternalAccessTokenProvider`, `OAuthConnections`, `pkce` | `calendar-core` |
+| `calendar-oauth` | OAuth 2.0 authorization-code flow with PKCE, token refresh, a coalescing access-token cache | `OAuthClient`, `OAuthConfig`, `OAuthTokens`, `AccessTokenProvider`, `ExternalAccessTokenProvider`, `OAuthConnections`, `pkce`; `authorized_request` (`send_authorized`, `AuthorizedRequestPolicy`: the 401-refresh and retry loop of the provider clients) | `calendar-core` |
 | `calendar-ical` | iCalendar (RFC 5545): parser and serializer, `VEVENT`/`VALARM` mapping, `VTIMEZONE` reading and writing, series editing | `ICalParser`, `ICalSerializer`, `ICalComponent`, `EventReader`, `EventWriter`, `SeriesEditor`, `TimeZoneResolver`, `VTimeZoneWriter` | `calendar-core` |
 | `calendar-google` | Google Calendar (REST v3) connector, read and write | `GoogleConnectorKind`, `GoogleOAuthConfig`, `GoogleCalendarSource` | `calendar-core`, `calendar-oauth` |
 | `calendar-microsoft` | Microsoft 365 / Outlook / Exchange through Microsoft Graph v1.0, read and write | `MicrosoftConnectorKind`, `MicrosoftOAuthConfig`, `MicrosoftBrokeredConnectorKind`, `MicrosoftCalendarSource` | `calendar-core`, `calendar-oauth` |
@@ -442,6 +442,10 @@ authorization codes and subscription links out of their errors and `Debug` outpu
   you pass in (a closure from seconds to a future), so tests can run in zero time and you control the timer.
 - Interior state is guarded by `std` mutexes (a poisoned mutex is recovered, not propagated). The access-token cache
   uses one `tokio::sync::Mutex` held across the refresh request on purpose, so concurrent callers share one refresh.
+- Overlapping `check_for_changes` calls on one Google, Microsoft or CalDAV source run one at a time, so a later call
+  starts from the position the earlier one stored and a change is reported once. A call that waits for a
+  `Retry-After` keeps the later ones waiting too. This does not cover two source objects made for the same connection.
+  Overlapping writes are not serialized: each `create` call makes its own event.
 - There are no global variables and no background threads other than the tasks described above.
 
 ## 8. What a host must supply
