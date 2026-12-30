@@ -696,7 +696,10 @@ async fn overlapping_creates_keep_their_own_events_and_transaction_ids() {
     let posts = sent(&h, "POST", "cal1/events");
     assert_eq!(posts.len(), 3);
     let ids: Vec<_> = posts.iter().map(transaction_id).collect();
-    assert!(ids[0].is_string() && ids[1].is_string());
-    assert_ne!(ids[0], ids[1]);
-    assert_eq!(ids[0], ids[2]);
+    assert!(ids.iter().all(serde_json::Value::is_string));
+    // Which create reaches the server next is up to the timers, so only the first request is known: it is the one
+    // that got the lost reply, so its id is sent twice and the other create's id once.
+    assert_eq!(ids.iter().filter(|id| **id == ids[0]).count(), 2);
+    let others: Vec<_> = ids.iter().filter(|id| **id != ids[0]).collect();
+    assert_eq!(others.len(), 1);
 }
