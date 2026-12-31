@@ -279,7 +279,10 @@ jobs:
   # a calendar-connectors dispatch with a notice. A failed dispatch still fails the step.
   notify:
     needs: publish
-    if: needs.publish.outputs.version != ''
+    # !cancelled() overrides the default success(): success() also checks the implicitly needed
+    # preflight job, which a workflow_dispatch recovery skips. Without it this job is skipped even
+    # when publish released a version. publish must still have succeeded with a version.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.version != '' }}
     runs-on: ubuntu-latest
     environment: bump
     permissions:

@@ -178,7 +178,7 @@ def check(condition, message):
 check('notify' in jobs, "job notify must exist")
 job = jobs['notify']
 check(job.get('needs') in ('publish', ['publish']), "job notify must need exactly publish")
-check(job.get('if') == "needs.publish.outputs.version != ''", "job notify must run only when publish released a version")
+check(job.get('if'), "job notify must have an if condition")
 check(job.get('environment') == 'bump', "job notify must use the bump environment")
 check(job.get('runs-on') == 'ubuntu-latest', "job notify must run on ubuntu-latest")
 check('continue-on-error' not in job, "job notify must not set continue-on-error (a failed dispatch must fail the run)")
@@ -212,6 +212,96 @@ check(sorted(fields) == sorted(['event_type=library-released',
                                 'client_payload[library]=calendar-connectors',
                                 'client_payload[version]=$VERSION']),
       f"the dispatch fields must be exactly event_type, client_payload[library], client_payload[version] (got {fields})")
+
+# --- regression: notify must run for a workflow_dispatch recovery release ---
+# GitHub applies a default success() to a job-level if that calls no status function, and that
+# success() is false when any job in the dependency chain was skipped (actions/runner#2205). A
+# workflow_dispatch skips preflight while publish still runs (its if uses !cancelled()), so without
+# a status function notify is skipped even after a successful recovery release. Model the rule on
+# the real conditions and check the scenarios.
+STATUS = re.compile(r'\b(success|failure|cancelled|always)\s*\(')
+TOKEN = re.compile(
+    r"\s*(?:('(?:[^']|'')*')|(==|!=|&&|\|\||!|\(|\))|"
+    r"([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*))")
+def to_python(expression):
+    expression = str(expression).strip()
+    wrapped = re.fullmatch(r'\$\{\{(.*)\}\}', expression, re.S)
+    if wrapped:
+        expression = wrapped.group(1)
+    out, pos = [], 0
+    while True:
+        while pos < len(expression) and expression[pos].isspace():
+            pos += 1
+        if pos >= len(expression):
+            return ' '.join(out)
+        match = TOKEN.match(expression, pos)
+        if not match:
+            sys.exit(f'FAIL: {workflow}: notify: cannot parse condition {expression!r} at {expression[pos:]!r}')
+        pos = match.end()
+        if match.group(1) is not None:
+            out.append(repr(match.group(1)[1:-1].replace("''", "'")))
+        elif match.group(2) is not None:
+            out.append({'&&': 'and', '||': 'or', '!': 'not'}.get(match.group(2), match.group(2)))
+        elif pos < len(expression) and expression[pos] == '(':
+            out.append(match.group(3))  # a function call keeps its name
+        elif match.group(3) in ('true', 'false'):
+            out.append(match.group(3).capitalize())
+        elif match.group(3) == 'null':
+            out.append('None')
+        else:
+            out.append(f'lookup({match.group(3)!r})')
+
+def dependency_chain(start):
+    chain, todo = set(), [start]
+    while todo:
+        needs = jobs[todo.pop()].get('needs', [])
+        for need in ([needs] if isinstance(needs, str) else needs):
+            if need not in chain:
+                chain.add(need)
+                todo.append(need)
+    return chain
+
+def notify_runs(event, preflight, publish, version, prerelease=''):
+    results = {'preflight': preflight, 'publish': publish}
+    outputs = {'publish': {'version': version} if version else {}}
+    chain = dependency_chain('notify')
+    context = {'github': {'event_name': event, 'ref': 'refs/heads/main'},
+               'inputs': {'version': version, 'prerelease': prerelease},
+               'needs': {name: {'result': results.get(name), 'outputs': outputs.get(name, {})}
+                         for name in chain}}
+    def lookup(path):
+        value = context
+        for part in path.split('.'):
+            value = value.get(part) if isinstance(value, dict) else None
+        return '' if value is None else value
+    status = {
+        'success': lambda: all(results.get(name) == 'success' for name in chain),
+        'failure': lambda: any(results.get(name) == 'failure' for name in chain),
+        'cancelled': lambda: False,
+        'always': lambda: True,
+        'lookup': lookup,
+    }
+    expression = str(job.get('if'))
+    value = eval(to_python(expression), {'__builtins__': {}}, status)
+    return bool(value) if STATUS.search(expression) else status['success']() and bool(value)
+
+# The regression: a recovery dispatch skips preflight; notify must still run for the released version.
+# Without a status function in the condition, the default success() sees the skipped preflight job
+# in publish's dependency chain and skips notify.
+check(notify_runs('workflow_dispatch', 'skipped', 'success', '3.2.8'),
+      "job notify must run for a workflow_dispatch recovery release (preflight skipped, publish succeeded); "
+      "keep a status function such as !cancelled() in its if so the default success() does not skip it")
+# A normal push release still notifies.
+check(notify_runs('push', 'success', 'success', '3.2.8'), "job notify must run for a normal push release")
+# Nothing released: docs-only push, a dispatch that released nothing, a failed publish, a prerelease dispatch.
+check(not notify_runs('push', 'success', 'skipped', ''),
+      "job notify must not run when publish was skipped (docs-only push)")
+check(not notify_runs('workflow_dispatch', 'skipped', 'success', ''),
+      "job notify must not run when publish released no version")
+check(not notify_runs('push', 'success', 'failure', ''),
+      "job notify must not run when publish failed")
+check(not notify_runs('workflow_dispatch', 'skipped', 'skipped', '', 'alpha.1'),
+      "job notify must not run for a prerelease dispatch")
 open(script, 'w').write(run)
 PY
 # --- the prerelease job (v2): pinned shape, then its version step executed in throwaway repositories ---
