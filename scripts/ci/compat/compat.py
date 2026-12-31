@@ -58,7 +58,10 @@ def highest_release(names):
 
 
 def baseline_tag(ref):
-    return highest_release(git('tag', '--merged', ref, '--sort=-v:refname').split())
+    """The latest release of the branch: a tag on it or a release commit made from it (never `git tag --merged`)."""
+    finder = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'release', 'release-tags.py')
+    found = subprocess.run([sys.executable, finder, 'latest', '--ref', ref], check=True, capture_output=True, text=True)
+    return found.stdout.strip() or None
 
 
 def labels(event):

@@ -80,6 +80,18 @@ class Baseline(unittest.TestCase):
             repo.git('checkout', '-q', 'main')
             self.assertEqual(repo.compat('baseline', '--ref', 'main').stdout.strip(), '1.1.0')
 
+    def test_tag_on_a_release_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Repo(directory)
+            repo.git('checkout', '-q', '--detach')
+            (repo.root / 'Cargo.toml').write_text('version = "1.1.0"\n')
+            repo.git('add', 'Cargo.toml')
+            repo.git('commit', '-q', '-m', 'Release 1.1.0')
+            repo.git('tag', '1.1.0')  # on no branch: only its parent is on main
+            repo.git('checkout', '-q', 'main')
+            repo.commit('later')
+            self.assertEqual(repo.compat('baseline', '--ref', 'main').stdout.strip(), '1.1.0')
+
     def test_no_tag_means_no_baseline(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Repo(directory)

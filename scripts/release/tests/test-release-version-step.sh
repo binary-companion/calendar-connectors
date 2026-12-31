@@ -48,9 +48,10 @@ check(document.get('concurrency') == {'group': 'release', 'cancel-in-progress': 
       "no longer replaces a pending code release (and its semver labels)")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
 names = [step.get('name') for step in job['steps']]
-gate_name, create_name = 'Wait for the platform CI jobs', 'Create the tag and the release'
-check(gate_name in names and create_name in names and names.index(gate_name) < names.index(create_name),
-      "job publish must wait for the platform CI jobs before it creates the tag and the release")
+gate_name, tag_name, create_name = 'Wait for the platform CI jobs', 'Tag the release commit', 'Create the release'
+check(gate_name in names and tag_name in names and create_name in names
+      and names.index(gate_name) < names.index(tag_name) < names.index(create_name),
+      "job publish must wait for the platform CI jobs before it tags the release commit and creates the release")
 waiting = next((step for step in job['steps'] if step.get('name') == gate_name), {})
 check(waiting.get('run') == 'scripts/release/wait-for-platform-ci.py' and 'continue-on-error' not in waiting
       and waiting.get('if') == "steps.version.outputs.version != ''",
@@ -313,7 +314,7 @@ new_repo() {
   for kv in user.name=t user.email=t@example.com commit.gpgsign=false tag.gpgsign=false; do
     git -C "$R" config "${kv%%=*}" "${kv#*=}"
   done
-  cp "$ROOT/scripts/release/next-version.sh" "$R/scripts/release/"
+  cp "$ROOT/scripts/release/next-version.sh" "$ROOT/scripts/release/release-tags.py" "$R/scripts/release/"
   commit base
 }
 commit() { echo "$1" >> "$R/file"; git -C "$R" add -A; git -C "$R" commit -q -m "$1"; }
@@ -511,5 +512,42 @@ git -C "$R" checkout -q -b side; commit on-side; tag 9.0.0
 git -C "$R" checkout -q main; commit two
 git -C "$R" checkout -q "$old"; run_step ""
 check "a side-branch tag does not stop a rerun" 0 "version=1.0.1" 1
+
+# The latest tag sits on a release commit, off the branch: the next version follows it, and a re-run of its source
+# commit releases nothing.
+release_commit() { # release_commit <version>: tags a stamped commit on top of HEAD and returns to main
+  git -C "$R" checkout -q --detach
+  echo "version = \"$1\"" > "$R/Cargo.toml"; git -C "$R" add -A; git -C "$R" commit -q -m "Release $1"
+  tag "$1"; git -C "$R" checkout -q main
+}
+new_repo; tag 1.0.0; commit one; release_commit 1.0.1; commit two; run_step ""
+check "latest tag on a release commit" 0 "version=1.0.2" 1
+new_repo; tag 1.0.0; commit one; release_commit 1.0.1; run_step ""
+check "HEAD already released through a release commit" 0 "version=" 0
+# A later release through a release commit still stops a rerun of the old commit (its own release does not count).
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; release_commit 1.0.1; commit two; release_commit 1.1.0
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a release commit" 0 "version=" 0
+grep -q '^::notice::1.1.0 ' "$STUB/stdout" || fail "rerun older than a release commit: the notice does not name 1.1.0"
+# ...and a dispatch with the version of a commit whose tag exists (but release missing) can still recover it.
+new_repo; tag 1.0.0; commit one; release_commit 1.0.1; run_step "1.0.1"
+check "override recovery through a release commit" 0 "version=1.0.1" 0
+
+# The release is made from the release commit: wait for CI, then tag, then a release that requires that tag; the
+# signed source archive is cut from the tag, so it carries the stamped version.
+"$PYTHON" - "$WORKFLOW" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))['jobs']['publish']['steps']
+names = [step.get('name') for step in steps]
+tag_i, release_i = names.index('Tag the release commit'), names.index('Create the release')
+assert names.index('Wait for the platform CI jobs') < tag_i and release_i == tag_i + 1, \
+    f'publish must wait for CI, tag the release commit, then create the release: {names}'
+tag, release = steps[tag_i], steps[release_i]
+assert tag['if'] == release['if'] == "steps.version.outputs.version != ''", 'both steps run only when there is a version'
+assert tag['run'] == 'scripts/release/tag-release-commit.sh "$VERSION" "$SHA" Cargo.toml Cargo.lock', tag['run']
+assert release['run'] == 'gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes', release['run']
+archive = next(s for s in steps if s.get('name') == 'Build the source archive and checksum manifest')
+assert 'git archive' in archive['run'] and '"refs/tags/$VERSION"' in archive['run'], archive['run']
+PY
 
 echo PASS
