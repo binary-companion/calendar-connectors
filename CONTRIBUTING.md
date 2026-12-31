@@ -29,7 +29,11 @@ dependency pins and `docs/api.md`.
 - Sign off every commit under the Developer Certificate of Origin with
   `git commit -s`. The `Signed-off-by` line must match the commit author name and
   email. Do not add a sign-off for another person. The `.github/workflows/dco.yml`
-  check verifies every non-merge commit in a pull request.
+  check verifies every non-merge commit in a pull request. For Dependabot pull
+  requests it also accepts Dependabot's fixed
+  `Signed-off-by: dependabot[bot] <support@github.com>` line, but only when GitHub
+  verifies the commit as GitHub-signed and attributed to the official Dependabot
+  account.
 
 Read [GOVERNANCE.md](GOVERNANCE.md) for roles and access policy,
 [SUPPORT.md](SUPPORT.md) for support, and

@@ -12,6 +12,16 @@ for downloadable source and verification files.
 - Add OSPS Baseline documentation, DCO enforcement, dependency and static
   analysis checks, and signed source release manifests. No runtime behaviour
   change.
+- The DCO check accepts Dependabot's fixed sign-off when GitHub verifies the
+  commit as GitHub-signed and attributed to the Dependabot account. Other
+  commits still need an author-matching sign-off. No runtime change.
+- Google change polling no longer reports a change on every poll for a
+  calendar that rejects the sync token Google has just issued (seen with public
+  holiday calendars). After a 410, a change is reported only when the new
+  listing yields a different token or changed items were already seen.
+- CalDAV polling saves its sync state in one all-or-nothing batch. A failed
+  save returns `Failure::Host` when the poll found no change; a change it found
+  is still returned and is repeated by the next poll.
 
 ### 3.0.5 - 2026-12-29
 
