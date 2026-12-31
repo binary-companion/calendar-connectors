@@ -9,6 +9,9 @@ for downloadable source and verification files.
 
 ### Unreleased
 
+- The release workflow fetches the newly created release tag before it builds
+  the source archive, and recovery keeps an existing release while adding its
+  assets. No runtime change.
 - Add OSPS Baseline documentation, DCO enforcement, dependency and static
   analysis checks, and signed source release manifests. No runtime behaviour
   change.
