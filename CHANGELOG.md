@@ -9,6 +9,10 @@ for downloadable source and verification files.
 
 ### Unreleased
 
+- The release notification to `timetug-shared` now runs after a manual
+  recovery release. The notify job's condition overrides the default
+  `success()`, which skipped it when the push-only preflight job was skipped.
+  No runtime change.
 - The release workflow fetches the newly created release tag before it builds
   the source archive, and recovery keeps an existing release while adding its
   assets. No runtime change.
