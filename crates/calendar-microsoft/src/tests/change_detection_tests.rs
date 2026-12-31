@@ -1,16 +1,21 @@
 //! Port of `ChangeDetectionTests.swift`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use calendar_core::Timestamp;
 use calendar_core::connection::{InMemorySyncStateStore, SyncStateStore};
+use calendar_core::failure::Failure;
 use calendar_core::http::HttpResponse;
-use calendar_core::source_types::{CalendarChange, PollingCalendarSource};
+use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
+use calendar_test_support::in_flight_probe::InFlightProbe;
 use serde_json::{Map, Value, json};
 
-use super::support::{SourceHarness, calendars_json_ids, graph_error, graph_event, ok};
+use super::support::{
+    FailingSyncStateStore, SourceHarness, calendars_json_ids, graph_error, graph_event, ok,
+};
 use crate::graph_time::GraphTime;
 use crate::source::MicrosoftCalendarSource;
 use crate::source_sync::DeltaState;
@@ -40,9 +45,13 @@ fn delta_page(token: &str) -> HttpResponse {
 }
 
 /// The delta position stored for calendar `cal1`.
-async fn stored_delta(sync: &InMemorySyncStateStore) -> DeltaState {
-    let stored = sync.token("c1", "cal1").await.unwrap();
+async fn stored_delta_for(sync: &InMemorySyncStateStore, calendar_id: &str) -> DeltaState {
+    let stored = sync.token("c1", calendar_id).await.unwrap();
     DeltaState::parse(&stored).unwrap()
+}
+
+async fn stored_delta(sync: &InMemorySyncStateStore) -> DeltaState {
+    stored_delta_for(sync, "cal1").await
 }
 
 async fn one_calendar() -> SourceHarness {
@@ -148,6 +157,66 @@ async fn a_poll_with_nothing_new_reports_nothing_and_keeps_the_baseline_date() {
     assert_eq!(h.source.check_for_changes().await, Ok(None));
     let state = stored_delta(&h.sync).await;
     assert!(state.baseline_date == baselined && state.link.as_str().ends_with("$deltatoken=t1"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_still_delivers_the_change_and_the_next_poll_repeats_it() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = SourceHarness::with_sync_store(
+        calendars_json_ids(&["cal1"]),
+        sync.clone(),
+        failing.clone(),
+    )
+    .await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+    let before = stored_delta(&sync).await;
+    failing.set_failing(true);
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(
+            vec![json!({"id": "x", "@removed": {"reason": "deleted"}})],
+            Some("t1"),
+            None,
+        )],
+    );
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert_eq!(stored_delta(&sync).await, before);
+    assert_eq!(
+        sync.token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref(),
+        Some("cal1")
+    );
+    failing.set_failing(false);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(stored_delta(&sync).await.link.as_str().ends_with("t1"));
+}
+
+#[tokio::test]
+async fn a_flush_failure_with_nothing_to_deliver_is_reported() {
+    let sync = Arc::new(InMemorySyncStateStore::new());
+    let failing = Arc::new(FailingSyncStateStore::new(sync.clone()));
+    let h = SourceHarness::with_sync_store(
+        calendars_json_ids(&["cal1"]),
+        sync.clone(),
+        failing.clone(),
+    )
+    .await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    failing.set_failing(true);
+    let result = h.source.check_for_changes().await;
+    assert!(matches!(result, Err(Failure::Host(_))), "{result:?}");
+    assert_eq!(sync.token("c1", "cal1").await, None);
 }
 
 #[tokio::test]
@@ -348,4 +417,232 @@ fn delta_state_round_trips() {
     // A `|` inside the link survives: only the first one splits.
     assert_eq!(DeltaState::parse(&state.stored()), Some(state));
     assert!(DeltaState::parse("no-bar").is_none() && DeltaState::parse("abc|https://x").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_poll_does_not_advance_another_calendar_and_reports_its_change_once() {
+    let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
+    h.transport.route(
+        "calendarView/delta",
+        vec![delta_page("t0"), delta_page("u0")],
+    );
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(vec![graph_event("a", json!({}))], Some("t1"), None)],
+    );
+    h.transport
+        .route("deltatoken=u0", vec![graph_error("Oops", 500)]);
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal1")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t0")
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u0")
+    );
+
+    h.transport.route(
+        "deltatoken=t0",
+        vec![page(vec![graph_event("a", json!({}))], Some("t1"), None)],
+    );
+    h.transport.route("deltatoken=u0", vec![delta_page("u1")]);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t1")
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u1")
+    );
+
+    h.transport.route("deltatoken=t1", vec![delta_page("t2")]);
+    h.transport.route("deltatoken=u1", vec![delta_page("u2")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_failed_window_renewal_keeps_the_old_delta_link_and_reports_changes_again() {
+    let h = one_calendar().await;
+    h.transport
+        .route("calendarView/delta", vec![delta_page("t0")]);
+    h.source.check_for_changes().await.unwrap();
+    h.now.advance(15.0 * 86_400.0);
+    h.transport.route(
+        "deltatoken=t0",
+        vec![
+            page(vec![graph_event("a", json!({}))], Some("t1"), None),
+            page(vec![graph_event("a", json!({}))], Some("t1"), None),
+        ],
+    );
+    h.transport.route(
+        "calendarView/delta?startDateTime",
+        vec![graph_error("Oops", 500), delta_page("renewed")],
+    );
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t0")
+    );
+
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(events_changed(&["cal1"]))
+    );
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=renewed")
+    );
+
+    h.transport
+        .route("deltatoken=renewed", vec![delta_page("later")]);
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_removed_calendar_token_survives_a_failed_poll_and_clears_on_retry() {
+    let h = SourceHarness::with_calendars(calendars_json_ids(&["cal1", "cal2"])).await;
+    h.transport.route(
+        "calendarView/delta",
+        vec![delta_page("t0"), delta_page("u0")],
+    );
+    h.source.check_for_changes().await.unwrap();
+
+    h.transport
+        .route("me/calendars?", vec![ok(calendars_json_ids(&["cal1"]))]);
+    h.transport
+        .route("deltatoken=t0", vec![graph_error("Oops", 500)]);
+    assert_eq!(
+        h.source.check_for_changes().await.unwrap_err(),
+        Failure::Source(SourceError::Server { status: 500 })
+    );
+    assert!(
+        stored_delta_for(&h.sync, "cal2")
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=u0")
+    );
+    assert!(
+        h.sync
+            .token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref()
+            .is_some_and(|set| set.contains("cal2"))
+    );
+
+    h.transport.route("deltatoken=t0", vec![delta_page("t1")]);
+    assert_eq!(
+        h.source.check_for_changes().await,
+        Ok(Some(CalendarChange::CalendarsChanged))
+    );
+    assert_eq!(h.sync.token("c1", "cal2").await, None);
+    assert!(
+        stored_delta(&h.sync)
+            .await
+            .link
+            .as_str()
+            .ends_with("deltatoken=t1")
+    );
+    assert_eq!(
+        h.sync
+            .token("c1", MicrosoftCalendarSource::CALENDAR_SET_SCOPE)
+            .await
+            .as_deref(),
+        Some("cal1")
+    );
+}
+
+#[tokio::test]
+async fn overlapping_checks_run_one_after_the_other() {
+    let h = SourceHarness::wrapped(calendars_json_ids(&["cal1"]), |base| {
+        Arc::new(InFlightProbe::new(
+            base,
+            Duration::from_millis(10),
+            "/calendarView",
+        ))
+    })
+    .await;
+    h.transport.route(
+        "calendarView/delta",
+        vec![
+            delta_page("t0"),
+            page(vec![graph_event("e1", json!({}))], Some("t1"), None),
+            delta_page("t2"),
+        ],
+    );
+    assert_eq!(h.source.check_for_changes().await, Ok(None));
+
+    let (first, second) = tokio::join!(h.source.check_for_changes(), h.source.check_for_changes());
+    assert_eq!(first, Ok(events_changed(&["cal1"])));
+    assert_eq!(second, Ok(None));
+    let requests = h.transport.requests_matching("calendarView/delta");
+    assert!(requests[1].url.as_str().ends_with("deltatoken=t0"));
+    assert!(requests[2].url.as_str().ends_with("deltatoken=t1"));
+    assert!(stored_delta(&h.sync).await.link.as_str().ends_with("t2"));
+}
+
+#[tokio::test]
+async fn a_skipped_window_renewal_keeps_the_old_delta_link_and_reports_the_change_later() {
+    for refused in [
+        graph_error("ErrorItemNotFound", 404),
+        graph_error("ErrorAccessDenied", 403),
+    ] {
+        let h = one_calendar().await;
+        h.transport
+            .route("calendarView/delta", vec![delta_page("t0")]);
+        h.source.check_for_changes().await.unwrap();
+        h.now.advance(15.0 * 86_400.0);
+        h.transport.route(
+            "deltatoken=t0",
+            vec![
+                page(vec![graph_event("a", json!({}))], Some("t1"), None),
+                page(vec![graph_event("a", json!({}))], Some("t1"), None),
+            ],
+        );
+        h.transport.route(
+            "calendarView/delta?startDateTime",
+            vec![refused, delta_page("renewed")],
+        );
+        assert_eq!(h.source.check_for_changes().await, Ok(None));
+        let kept = stored_delta(&h.sync).await;
+        assert!(kept.link.as_str().ends_with("deltatoken=t0"));
+
+        assert_eq!(
+            h.source.check_for_changes().await,
+            Ok(events_changed(&["cal1"]))
+        );
+        let renewed = stored_delta(&h.sync).await;
+        assert!(renewed.link.as_str().ends_with("deltatoken=renewed"));
+    }
 }

@@ -8,27 +8,11 @@ use std::collections::BTreeSet;
 
 use calendar_core::time::DateInterval;
 use calendar_ical::{EventReadContext, EventReader};
+use calendar_test_support::lcg::Lcg;
 
 use super::fixtures::{pacific, pt, sample_feed};
 use crate::feed_fetcher::FeedFetcher;
 use crate::feed_parser::{FeedParser, ParsedFeed};
-
-/// The generator the vector exporter uses (conventions section 9), so the cases are the same on every machine.
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
-    }
-}
 
 const PIECES: &[&str] = &[
     ";",
@@ -109,7 +93,7 @@ fn parse_all_ways(bytes: &[u8]) {
 
 #[test]
 fn random_bytes_never_panic_the_feed_parser() {
-    let mut random = Lcg(0x5EED);
+    let mut random = Lcg::new(0x5EED);
     for _ in 0..2_000 {
         let length = random.below(400);
         let bytes: Vec<u8> = (0..length).map(|_| random.below(256) as u8).collect();
@@ -132,7 +116,7 @@ fn truncated_real_samples_never_panic_the_feed_parser() {
 #[test]
 fn damaged_real_samples_never_panic_the_feed_parser() {
     let sample = sample_feed();
-    let mut random = Lcg(0xFEED);
+    let mut random = Lcg::new(0xFEED);
     for _ in 0..2_000 {
         let mut bytes = sample.clone().into_bytes();
         for _ in 0..(1 + random.below(4)) {

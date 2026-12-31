@@ -18,6 +18,8 @@ mod dtos;
 mod event_mapper;
 mod source;
 mod source_series;
+mod source_split;
+mod source_sync;
 mod source_write;
 mod write_mapper;
 

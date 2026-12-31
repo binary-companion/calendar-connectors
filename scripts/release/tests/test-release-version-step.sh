@@ -47,6 +47,15 @@ check(document.get('concurrency') == {'group': 'release', 'cancel-in-progress': 
       "the release concurrency group must keep cancel-in-progress: false and add queue: max, so a docs push "
       "no longer replaces a pending code release (and its semver labels)")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
+names = [step.get('name') for step in job['steps']]
+gate_name, create_name = 'Wait for the platform CI jobs', 'Create the tag and the release'
+check(gate_name in names and create_name in names and names.index(gate_name) < names.index(create_name),
+      "job publish must wait for the platform CI jobs before it creates the tag and the release")
+waiting = next((step for step in job['steps'] if step.get('name') == gate_name), {})
+check(waiting.get('run') == 'scripts/release/wait-for-platform-ci.py' and 'continue-on-error' not in waiting
+      and waiting.get('if') == "steps.version.outputs.version != ''",
+      "the platform CI wait must run the gate script for every release and fail the job when it fails")
+check(job.get('permissions', {}).get('actions') == 'read', "job publish needs actions: read to see the CI jobs")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
 check(len(checkout) == 1, "job publish must have exactly one checkout step")
 check(re.search(r'@[0-9a-f]{40}$', checkout[0]['uses'].split()[0]), "checkout must be pinned to a commit SHA")
@@ -478,5 +487,29 @@ git -C "$R" checkout -q main; commitf swift-fix; tag 1.8.4
 git -C "$R" merge -q --no-ff -m "merge v2" v2 || fail "P7: the second merge of v2 failed"
 run_step ""
 check "cutover merge without a label" 0 "version=1.8.5" "$(git -C "$R" rev-list --count 1.8.4..HEAD)"
+
+# A failed run rerun after a later commit was released: its old history does not show that release, so without a check
+# it computes that version again, or a lower one, and publishes old code. Nothing is released.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.1
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a release" 0 "version=" 0
+grep -q '^::notice::1.0.1 ' "$STUB/stdout" || fail "rerun older than a release: the notice does not name 1.0.1"
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.1.0
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a minor release" 0 "version=" 0
+# ...also when the old run was a dispatch with a version,
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.2
+git -C "$R" checkout -q "$old"; run_step "1.0.1"
+check "rerun of an override older than a release" 0 "version=" 0
+# ...while a later tag that is not a version does not count.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 2.0.0-alpha.1
+git -C "$R" checkout -q "$old"; run_step ""
+check "a later prerelease tag does not count" 0 "version=1.0.1" 1
+# ...and a version tag on a side branch that never reached main does not count either.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" checkout -q -b side; commit on-side; tag 9.0.0
+git -C "$R" checkout -q main; commit two
+git -C "$R" checkout -q "$old"; run_step ""
+check "a side-branch tag does not stop a rerun" 0 "version=1.0.1" 1
 
 echo PASS

@@ -1,0 +1,57 @@
+# Requires a Developer Certificate of Origin sign-off on every non-merge commit in a pull request.
+# A sign-off must match the commit author email; see CONTRIBUTING.md.
+name: DCO
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Signed-off-by on every commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+          python3 - "$BASE_SHA" "$HEAD_SHA" <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          base, head = sys.argv[1:3]
+          commits = subprocess.check_output(
+              ["git", "rev-list", "--no-merges", f"{base}..{head}"], text=True
+          ).splitlines()
+          failed = False
+          for commit in commits:
+              email = subprocess.check_output(
+                  ["git", "log", "-1", "--format=%ae", commit], text=True
+              ).strip()
+              message = subprocess.check_output(
+                  ["git", "log", "-1", "--format=%B", commit], text=True
+              )
+              trailers = re.findall(
+                  r"^Signed-off-by:\s*(.+?)\s*<([^>]+)>\s*$", message, re.I | re.M
+              )
+              if not any(trailer_email.lower() == email.lower() for _, trailer_email in trailers):
+                  print(f"::error::Commit {commit} lacks a Signed-off-by trailer matching its author <{email}>.")
+                  failed = True
+          if failed:
+              print("All commits must be signed off with `git commit -s`.")
+              sys.exit(1)
+          print(f"DCO satisfied for {len(commits)} commit(s).")
+          PY

@@ -29,6 +29,27 @@ use crate::source_write::{RawEvent, invalid};
 use crate::write_mapper::{GraphWriteMapper, RecurrenceAnchor};
 use calendar_core::write::writable_source::WritableCalendarSource;
 
+/// Why the master's original recurrence must be restored, and the `Partial` message if the restore also fails.
+#[derive(Clone, Copy)]
+enum RestoreReason {
+    FailedInsert,
+    UncertainTruncation,
+}
+
+impl RestoreReason {
+    fn partial(self, cause: &GraphError, restore_error: &GraphError) -> Failure {
+        let message = match self {
+            RestoreReason::FailedInsert => format!(
+                "the series was cut off before this occurrence but the new series could not be created ({cause}), and restoring the original recurrence failed ({restore_error})"
+            ),
+            RestoreReason::UncertainTruncation => format!(
+                "cutting the series off before this occurrence failed with an unknown outcome ({cause}), and restoring the original recurrence failed ({restore_error}); check the calendar"
+            ),
+        };
+        WriteError::Partial(message).into()
+    }
+}
+
 impl MicrosoftCalendarSource {
     async fn patch_recurrence(
         &self,
@@ -51,39 +72,22 @@ impl MicrosoftCalendarSource {
         Ok(())
     }
 
-    /// Puts the master's original recurrence back after a failed insert. If it fails too the result is
-    /// `WriteError::Partial`, which names the insert's error.
+    /// Puts the master's original recurrence back after a failed insert or a truncation whose reply was lost. If it
+    /// fails too the result is `WriteError::Partial` with the message for the case that needed the restore.
     async fn restore_recurrence(
         &self,
         calendar_id: &str,
         master_id: &str,
         original: &Json,
         cause: &GraphError,
+        reason: RestoreReason,
     ) -> ApiResult<()> {
-        match self.patch_recurrence(calendar_id, master_id, original).await {
+        match self
+            .patch_recurrence(calendar_id, master_id, original)
+            .await
+        {
             Ok(()) => Ok(()),
-            Err(error) => Err(WriteError::Partial(format!(
-                "the series was cut off before this occurrence but the new series could not be created ({cause}), and restoring the original recurrence failed ({error})"
-            ))
-            .into()),
-        }
-    }
-
-    /// Restores the master after a truncation whose reply was lost; a successful restore leaves the caller to rethrow
-    /// the truncation's own error.
-    async fn restore_truncation(
-        &self,
-        calendar_id: &str,
-        master_id: &str,
-        original: &Json,
-        cause: &GraphError,
-    ) -> ApiResult<()> {
-        match self.patch_recurrence(calendar_id, master_id, original).await {
-            Ok(()) => Ok(()),
-            Err(error) => Err(WriteError::Partial(format!(
-                "cutting the series off before this occurrence failed with an unknown outcome ({cause}), and restoring the original recurrence failed ({error}); check the calendar"
-            ))
-            .into()),
+            Err(error) => Err(reason.partial(cause, &error).into()),
         }
     }
 
@@ -191,8 +195,14 @@ impl MicrosoftCalendarSource {
             // back, so the caller may retry, and report the original error. Definite failures (a 400, a 403, ...)
             // changed nothing.
             if new_series.is_some() && Self::might_have_applied(&error) {
-                self.restore_truncation(&reference.calendar_id, master_id, &original, &error)
-                    .await?;
+                self.restore_recurrence(
+                    &reference.calendar_id,
+                    master_id,
+                    &original,
+                    &error,
+                    RestoreReason::UncertainTruncation,
+                )
+                .await?;
             }
             return Err(error);
         }
@@ -218,8 +228,14 @@ impl MicrosoftCalendarSource {
             Ok(data) => data,
             Err(error) => {
                 if !Self::might_have_applied(&error) {
-                    self.restore_recurrence(&reference.calendar_id, master_id, &original, &error)
-                        .await?;
+                    self.restore_recurrence(
+                        &reference.calendar_id,
+                        master_id,
+                        &original,
+                        &error,
+                        RestoreReason::FailedInsert,
+                    )
+                    .await?;
                     return Err(error);
                 }
                 // The reply may have been lost after the insert applied: send it once more. The same
@@ -336,10 +352,7 @@ impl MicrosoftCalendarSource {
             &master.attendees(),
             &anchor,
         )?);
-        body.insert(
-            "transactionId".to_string(),
-            Value::String(uuid::Uuid::new_v4().to_string().to_lowercase()),
-        );
+        GraphWriteMapper::add_transaction_id(&mut body);
         Ok(body)
     }
 }

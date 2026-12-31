@@ -1,9 +1,13 @@
 //! Port of `WriteSourceTests.swift`.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::http::{HttpRequest, HttpResponse};
 use calendar_core::model::{AttendeeRole, CalendarDescriptor, CalendarService, ResponseStatus};
+use calendar_core::source_types::SourceError;
 use calendar_core::time::{Zone, add_seconds};
 use calendar_core::write::event_draft::{AttendeeDraft, EventDraft, EventTiming};
 use calendar_core::write::event_patch::{AttendeeChanges, EventPatch, FieldUpdate};
@@ -13,12 +17,14 @@ use calendar_core::write::types::{
 use calendar_core::write::writable_source::WritableCalendarSource;
 use serde_json::json;
 
+use super::fake_graph::GraphServerHarness;
 use super::support::{
-    SourceHarness, body_json, decode_event, expect_write_error, graph_error, graph_error_message,
-    graph_event, ok, status,
+    SourceHarness, body_json, calendars_json, decode_event, expect_write_error, graph_error,
+    graph_error_message, graph_event, ok, status,
 };
 use crate::event_mapper::GraphEventMapper;
 use calendar_test_support::hand_patch;
+use calendar_test_support::in_flight_probe::InFlightProbe;
 
 const EVENT_PATH: &str = "cal1/events/ev1";
 
@@ -66,6 +72,14 @@ fn accepted() -> HttpResponse {
     HttpResponse::new(202, Default::default(), Vec::new())
 }
 
+fn timeout() -> HttpResponse {
+    HttpResponse::new(504, Default::default(), Vec::new())
+}
+
+fn transaction_id(request: &HttpRequest) -> serde_json::Value {
+    body_json(request)["transactionId"].clone()
+}
+
 #[tokio::test]
 async fn create_posts_the_body_and_returns_the_stored_event() {
     let h = SourceHarness::new().await;
@@ -87,6 +101,95 @@ async fn create_posts_the_body_and_returns_the_stored_event() {
             .get("Prefer")
             .is_some_and(|prefer| prefer.contains("outlook.timezone=\"Pacific Standard Time\""))
     );
+}
+
+#[tokio::test]
+async fn create_retries_with_the_same_transaction_id() {
+    let h = SourceHarness::new().await;
+    h.transport.route(
+        "cal1/events",
+        vec![timeout(), status(graph_event("new", json!({})), 201)],
+    );
+    let event = h
+        .source
+        .create(&draft(None), "cal1", NotifyPolicy::None)
+        .await
+        .unwrap();
+    assert_eq!(event.event_id, "new");
+    let posts = sent(&h, "POST", "cal1/events");
+    assert_eq!(posts.len(), 2);
+    let ids: Vec<_> = posts.iter().map(transaction_id).collect();
+    assert!(ids[0].is_string());
+    assert_eq!(ids[0], ids[1]);
+}
+
+#[tokio::test]
+async fn create_reuses_the_committed_event_after_a_timeout() {
+    let h = GraphServerHarness::new().await;
+    h.graph.fail_after_next_commit(timeout());
+    let event = h
+        .source
+        .create(&draft(None), "cal1", NotifyPolicy::All)
+        .await
+        .unwrap();
+    assert_eq!(event.event_id, "ev1");
+    assert_eq!(h.graph.event_count(), 1);
+    let posts: Vec<_> = h
+        .graph
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST")
+        .collect();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(transaction_id(&posts[0]), transaction_id(&posts[1]));
+}
+
+#[tokio::test]
+async fn two_intentional_creates_use_distinct_transaction_ids() {
+    let h = GraphServerHarness::new().await;
+    let first = h
+        .source
+        .create(&draft(None), "cal1", NotifyPolicy::None)
+        .await
+        .unwrap();
+    let second = h
+        .source
+        .create(&draft(None), "cal1", NotifyPolicy::None)
+        .await
+        .unwrap();
+    assert_ne!(first.event_id, second.event_id);
+    assert_eq!(h.graph.event_count(), 2);
+    let posts: Vec<_> = h
+        .graph
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST")
+        .collect();
+    assert_eq!(posts.len(), 2);
+    let first_id = transaction_id(&posts[0]);
+    let second_id = transaction_id(&posts[1]);
+    assert!(first_id.is_string() && second_id.is_string());
+    assert_ne!(first_id, second_id);
+}
+
+#[tokio::test]
+async fn create_reports_the_existing_error_after_retries_are_exhausted() {
+    let h = SourceHarness::new().await;
+    h.transport.route(
+        "cal1/events",
+        vec![timeout(), timeout(), timeout(), timeout()],
+    );
+    let error = h
+        .source
+        .create(&draft(None), "cal1", NotifyPolicy::None)
+        .await
+        .unwrap_err();
+    assert_eq!(error, Failure::Source(SourceError::Server { status: 504 }));
+    let posts = sent(&h, "POST", "cal1/events");
+    assert_eq!(posts.len(), 4);
+    let ids: Vec<_> = posts.iter().map(transaction_id).collect();
+    assert!(ids[0].is_string());
+    assert!(ids.iter().all(|id| *id == ids[0]));
 }
 
 #[tokio::test]
@@ -556,4 +659,47 @@ async fn an_unwritable_field_is_refused_before_any_request() {
             .await,
     );
     assert!(h.transport.requests_matching("cal1/events").is_empty());
+}
+
+#[tokio::test]
+async fn overlapping_creates_keep_their_own_events_and_transaction_ids() {
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let held = slot.clone();
+    // The lost reply makes one of the two inserts retry while the other is in flight.
+    let h = SourceHarness::wrapped(calendars_json(), move |base| {
+        let probe = Arc::new(InFlightProbe::new(
+            base,
+            Duration::from_millis(10),
+            "/events",
+        ));
+        *held.lock().unwrap() = Some(probe.clone());
+        probe
+    })
+    .await;
+    h.transport.route(
+        "cal1/events",
+        vec![
+            timeout(),
+            status(graph_event("second", json!({})), 201),
+            status(graph_event("first", json!({})), 201),
+        ],
+    );
+    let (one, two) = (draft(None), draft(None));
+    let (first, second) = tokio::join!(
+        h.source.create(&one, "cal1", NotifyPolicy::None),
+        h.source.create(&two, "cal1", NotifyPolicy::None)
+    );
+    let mut ids = [first.unwrap().event_id, second.unwrap().event_id];
+    ids.sort();
+    assert_eq!(ids, ["first", "second"]);
+    assert_eq!(slot.lock().unwrap().as_ref().unwrap().peak(), 2);
+    let posts = sent(&h, "POST", "cal1/events");
+    assert_eq!(posts.len(), 3);
+    let ids: Vec<_> = posts.iter().map(transaction_id).collect();
+    assert!(ids.iter().all(serde_json::Value::is_string));
+    // Which create reaches the server next is up to the timers, so only the first request is known: it is the one
+    // that got the lost reply, so its id is sent twice and the other create's id once.
+    assert_eq!(ids.iter().filter(|id| **id == ids[0]).count(), 2);
+    let others: Vec<_> = ids.iter().filter(|id| **id != ids[0]).collect();
+    assert_eq!(others.len(), 1);
 }

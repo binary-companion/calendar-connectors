@@ -139,6 +139,8 @@ pub struct CalDavCalendarSource {
     pub(crate) client: WebDavClient,
     pub(crate) provider: CalendarProvider,
     pub(crate) sync_state: Arc<dyn SyncStateStore>,
+    /// Held for a whole `check_for_changes`, so overlapping calls never poll from the same stored position.
+    pub(crate) polling: tokio::sync::Mutex<()>,
     monitor: ChangeMonitor,
     pub(crate) now: Now,
     pub(crate) default_zone: Zone,
@@ -161,6 +163,7 @@ impl CalDavCalendarSource {
             default_zone: settings.default_zone,
             make_uuid: settings.make_uuid,
             state: CalDavSourceState::new(),
+            polling: Default::default(),
             me: me.clone(),
         })
     }

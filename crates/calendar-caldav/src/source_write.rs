@@ -5,13 +5,12 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
-use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::{CalendarEvent, ResponseStatus};
 use calendar_core::recurrence::rule::{RecurrenceRule, RuleEnd};
 use calendar_core::source_types::{CalendarSource, SourceError};
 use calendar_core::time::{DateInterval, Zone, add_seconds};
-use calendar_core::write::event_draft::{EventDraft, EventTiming};
+use calendar_core::write::event_draft::EventDraft;
 use calendar_core::write::event_patch::{EventPatch, FieldUpdate};
 use calendar_core::write::patch_merge::{Attempt, PatchMerge};
 use calendar_core::write::types::{
@@ -19,28 +18,14 @@ use calendar_core::write::types::{
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
 use calendar_ical::{
-    AlarmMapper, AttendeeMapper, EventReader, EventResource, EventTimingInfo, EventWriter,
-    ICalComponent, ICalError, SeriesEditor,
+    AlarmMapper, AttendeeMapper, EventReader, EventResource, EventWriter, ICalComponent, ICalError,
+    SeriesEditor,
 };
 
 use crate::dav_url::DavUrl;
 use crate::dav_xml::DavXml;
 use crate::source::CalDavCalendarSource;
-
-pub(crate) struct FetchedResource {
-    pub resource: EventResource,
-    pub etag: String,
-    pub url: calendar_core::url_string::UrlString,
-    pub name: String,
-}
-
-pub(crate) enum PutOutcome {
-    Stored {
-        etag: String,
-        resource: EventResource,
-    },
-    Stale,
-}
+use crate::source_resource::{FetchedResource, PutOutcome};
 
 pub(crate) fn invalid(message: impl Into<String>) -> Failure {
     Failure::Source(SourceError::InvalidResponse(message.into()))
@@ -51,28 +36,11 @@ pub(crate) fn ical_failure(error: ICalError) -> Failure {
     Failure::Host(error.to_string())
 }
 
-fn unsupported(field: EventField) -> Failure {
+pub(crate) fn unsupported(field: EventField) -> Failure {
     WriteError::Unsupported {
         fields: [field].into(),
     }
     .into()
-}
-
-/// Whole days from `a` to `b` (Foundation's `CalendarDate.days(to:)`).
-fn days_between(a: &CalendarDate, b: &CalendarDate) -> i64 {
-    fn days_from_civil(date: &CalendarDate) -> i64 {
-        let (mut y, m, d) = (date.year, date.month, date.day);
-        if m <= 2 {
-            y -= 1;
-        }
-        let era = y.div_euclid(400);
-        let yoe = y - era * 400;
-        let mp = (m + 9) % 12;
-        let doy = (153 * mp + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        era * 146_097 + doe - 719_468
-    }
-    days_from_civil(b) - days_from_civil(a)
 }
 
 impl CalDavCalendarSource {
@@ -99,111 +67,6 @@ impl CalDavCalendarSource {
             return until;
         }
         add_seconds(start, 20.0 * 366.0 * 86_400.0)
-    }
-
-    pub(crate) async fn fetch(&self, calendar_id: &str, name: &str) -> Outcome<FetchedResource> {
-        let url = self.resource_url(calendar_id, name);
-        let reply = self.client.send("GET", &url).await?;
-        match reply.response.status {
-            200 => {}
-            404 | 410 => return Err(WriteError::NotFound.into()),
-            403 => return Err(WriteError::Forbidden(None).into()),
-            other => return Err(invalid(format!("GET answered {other}"))),
-        }
-        let etag = reply
-            .response
-            .header("ETag")
-            .ok_or_else(|| invalid("the server sent no ETag"))?
-            .to_string();
-        let resource = EventResource::from_data(&reply.response.body)
-            .map_err(|_| invalid("the event could not be read"))?;
-        Ok(FetchedResource {
-            resource,
-            etag,
-            url,
-            name: name.to_string(),
-        })
-    }
-
-    /// PUTs the whole resource; 412 is `Stale`. The ETag comes from the response, or from one GET when the server sends
-    /// none (the returned resource is then the server's copy).
-    pub(crate) async fn put(
-        &self,
-        resource: &EventResource,
-        url: &calendar_core::url_string::UrlString,
-        if_match: Option<&str>,
-        if_none_match: bool,
-    ) -> Outcome<PutOutcome> {
-        let mut headers = BTreeMap::from([(
-            "Content-Type".to_string(),
-            "text/calendar; charset=utf-8".to_string(),
-        )]);
-        if let Some(if_match) = if_match {
-            headers.insert("If-Match".to_string(), if_match.to_string());
-        }
-        if if_none_match {
-            headers.insert("If-None-Match".to_string(), "*".to_string());
-        }
-        let reply = self
-            .client
-            .send_with("PUT", url, headers, Some(resource.serialized()))
-            .await?;
-        match reply.response.status {
-            200 | 201 | 204 => {}
-            412 => return Ok(PutOutcome::Stale),
-            403 => return Err(WriteError::Forbidden(None).into()),
-            404 | 410 => return Err(WriteError::NotFound.into()),
-            other => return Err(invalid(format!("PUT answered {other}"))),
-        }
-        self.state.forget(url);
-        if let Some(etag) = reply.response.header("ETag") {
-            return Ok(PutOutcome::Stored {
-                etag: etag.to_string(),
-                resource: resource.clone(),
-            });
-        }
-        let reread = self.client.send("GET", url).await?;
-        let unreadable = || invalid("the stored event could not be read back");
-        if reread.response.status != 200 {
-            return Err(unreadable());
-        }
-        let etag = reread
-            .response
-            .header("ETag")
-            .ok_or_else(unreadable)?
-            .to_string();
-        let copy = EventResource::from_data(&reread.response.body).map_err(|_| unreadable())?;
-        Ok(PutOutcome::Stored {
-            etag,
-            resource: copy,
-        })
-    }
-
-    /// The occurrence at `original_start`, or the master in its series form (a single event when it does not recur).
-    pub(crate) async fn read_back(
-        &self,
-        resource: &EventResource,
-        etag: &str,
-        calendar_id: &str,
-        name: &str,
-        original_start: Option<Timestamp>,
-    ) -> Outcome<CalendarEvent> {
-        let zone = self.calendar_zone(calendar_id).await?;
-        let context = self.context(calendar_id, &zone, name, Some(etag.to_string()));
-        if let Some(original_start) = original_start
-            && let Some(occurrence) = EventReader::occurrence_in(resource, original_start, &context)
-        {
-            return Ok(occurrence);
-        }
-        // A resource with overrides but no master (an invite to single occurrences) reads as its first override.
-        let everything = DateInterval::new(Timestamp::MIN, Timestamp::MAX);
-        EventReader::master_event_of(resource, &context)
-            .or_else(|| {
-                EventReader::events_in(resource, &everything, &context)
-                    .into_iter()
-                    .next()
-            })
-            .ok_or_else(|| WriteError::NotFound.into())
     }
 
     pub(crate) fn is_recurring(resource: &EventResource) -> bool {
@@ -516,192 +379,6 @@ impl CalDavCalendarSource {
             return Err(unsupported(EventField::Timing));
         }
         Ok(())
-    }
-
-    /// Applies the patch in place and returns the occurrence to read back (`None`: the master or single event).
-    pub(crate) fn edit(
-        &self,
-        resource: &mut EventResource,
-        reference: &EventRef,
-        patch: &EventPatch,
-        scope: RecurrenceScope,
-        is_occurrence: bool,
-        calendar_zone: &Zone,
-    ) -> Outcome<Option<Timestamp>> {
-        let result = self.edit_inner(
-            resource,
-            reference,
-            patch,
-            scope,
-            is_occurrence,
-            calendar_zone,
-        );
-        // Swift's `defer`: the time zone of a new timing gets its `VTIMEZONE`.
-        if let Some(timing) = &patch.timing
-            && let Some(zone) = &timing.time_zone
-        {
-            resource.ensure_time_zones(
-                std::slice::from_ref(zone),
-                timing.start,
-                add_seconds(timing.start, 20.0 * 366.0 * 86_400.0),
-            );
-        }
-        result
-    }
-
-    fn edit_inner(
-        &self,
-        resource: &mut EventResource,
-        reference: &EventRef,
-        patch: &EventPatch,
-        scope: RecurrenceScope,
-        is_occurrence: bool,
-        calendar_zone: &Zone,
-    ) -> Outcome<Option<Timestamp>> {
-        let stamp = (self.now)();
-        let organizer = self.organizer_address();
-        if !Self::is_recurring(resource) {
-            // The id names an occurrence of a series that has since become a single event (as in `delete`).
-            if is_occurrence && scope != RecurrenceScope::AllInSeries {
-                return Err(WriteError::NotFound.into());
-            }
-            let mut master = resource.master().cloned().ok_or(WriteError::NotFound)?;
-            EventWriter::apply(
-                patch,
-                &mut master,
-                stamp,
-                organizer.as_deref(),
-                Some(calendar_zone),
-            )?;
-            resource.set_events(vec![master]);
-            return Ok(None);
-        }
-        if scope != RecurrenceScope::AllInSeries && !is_occurrence {
-            return Err(WriteError::Invalid(Self::SERIES_MESSAGE.to_string()).into());
-        }
-        let slot_of_ref = reference.original_start;
-        if scope != RecurrenceScope::AllInSeries && slot_of_ref.is_none() {
-            return Err(WriteError::Invalid(Self::SLOT_MESSAGE.to_string()).into());
-        }
-        if scope == RecurrenceScope::ThisInstance {
-            let slot =
-                slot_of_ref.ok_or_else(|| WriteError::Invalid(Self::SLOT_MESSAGE.to_string()))?;
-            if patch.recurrence != FieldUpdate::Keep {
-                return Err(unsupported(EventField::Recurrence));
-            }
-            let mut over = SeriesEditor::override_in(resource, slot, calendar_zone)
-                .ok_or(WriteError::NotFound)?;
-            EventWriter::apply(
-                patch,
-                &mut over,
-                stamp,
-                organizer.as_deref(),
-                Some(calendar_zone),
-            )?;
-            SeriesEditor::set_override(over, slot, resource, calendar_zone);
-            return Ok(Some(slot));
-        }
-        if resource.master().is_none() {
-            // A resource of overrides only (an invite to single occurrences): there is no series to edit, so a
-            // whole-series edit applies to each occurrence. One timing cannot describe several occurrences.
-            if scope != RecurrenceScope::AllInSeries || patch.recurrence != FieldUpdate::Keep {
-                return Err(unsupported(EventField::Recurrence));
-            }
-            if patch.timing.is_some() && resource.overrides().len() > 1 {
-                return Err(unsupported(EventField::Timing));
-            }
-            let mut events: Vec<ICalComponent> =
-                resource.overrides().into_iter().cloned().collect();
-            for event in &mut events {
-                EventWriter::apply(
-                    patch,
-                    event,
-                    stamp,
-                    organizer.as_deref(),
-                    Some(calendar_zone),
-                )?;
-            }
-            resource.set_events(events);
-            return Ok(None);
-        }
-        // .allInSeries, or .thisAndFollowing at the first occurrence.
-        let mut master = resource.master().cloned().ok_or(WriteError::NotFound)?;
-        let timing = EventReader::timing_of(&master, &resource.resolver(), calendar_zone)
-            .ok_or(WriteError::NotFound)?;
-        let mut master_patch = patch.clone();
-        let mut delta = 0.0;
-        if let Some(wanted) = &patch.timing {
-            // The caller moved one occurrence; the series moves by the same amount, which needs that occurrence's slot.
-            let slot = slot_of_ref.ok_or_else(|| unsupported(EventField::Timing))?;
-            let has_exceptions =
-                !resource.overrides().is_empty() || master.property("EXDATE").is_some();
-            if wanted.is_all_day != timing.is_all_day && has_exceptions {
-                return Err(unsupported(EventField::Timing));
-            }
-            let (moved, shift) = Self::series_timing(&timing, slot, wanted, calendar_zone);
-            master_patch.timing = Some(moved);
-            delta = shift;
-        }
-        EventWriter::apply(
-            &master_patch,
-            &mut master,
-            stamp,
-            organizer.as_deref(),
-            Some(calendar_zone),
-        )?;
-        let mut events = vec![master];
-        events.extend(resource.overrides().into_iter().cloned());
-        resource.set_events(events);
-        if delta != 0.0 {
-            SeriesEditor::shift(resource, delta, calendar_zone);
-        }
-        if patch.recurrence != FieldUpdate::Keep {
-            SeriesEditor::prune_unmatched(resource, calendar_zone);
-        }
-        Ok(None)
-    }
-
-    /// The master's new timing when the occurrence at `slot` moves to `wanted`: the same shift (whole days for all-day)
-    /// and `wanted`'s length and zone.
-    pub(crate) fn series_timing(
-        master: &EventTimingInfo,
-        slot: Timestamp,
-        wanted: &EventTiming,
-        calendar_zone: &Zone,
-    ) -> (EventTiming, f64) {
-        if !wanted.is_all_day {
-            let delta = calendar_core::time::seconds_between(slot, wanted.start);
-            let start = add_seconds(master.start, delta);
-            let length = calendar_core::time::seconds_between(wanted.start, wanted.end);
-            return (
-                EventTiming::new(
-                    start,
-                    add_seconds(start, length),
-                    wanted.time_zone.clone(),
-                    false,
-                ),
-                delta,
-            );
-        }
-        let zone = wanted
-            .time_zone
-            .clone()
-            .unwrap_or_else(|| calendar_zone.clone());
-        let days = days_between(
-            &AllDay::date_of(slot, &zone),
-            &AllDay::date_of(wanted.start, &zone),
-        );
-        let length = days_between(
-            &AllDay::date_of(wanted.start, &zone),
-            &AllDay::date_of(wanted.end, &zone),
-        );
-        let first = AllDay::date_of(master.start, &zone).adding_days(days);
-        let start = AllDay::start_of_day(&first, &zone).unwrap_or(master.start);
-        let end = AllDay::start_of_day(&first.adding_days(length), &zone).unwrap_or(start);
-        (
-            EventTiming::new(start, end, Some(zone), true),
-            days as f64 * 86_400.0,
-        )
     }
 
     // MARK: Delete

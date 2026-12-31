@@ -15,10 +15,15 @@ use calendar_core::source_types::SourceError;
 use calendar_core::time::Sleeper;
 use calendar_core::url_string::UrlString;
 use calendar_oauth::AccessTokenProvider;
+use calendar_oauth::authorized_request::{
+    AuthorizedRequestPolicy, Rejection, retry_after, send_authorized,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::dtos::{GoogleCalendarListEntryDTO, GoogleCalendarListPageDTO};
+
+pub(crate) use calendar_core::percent_encoding::encode_query as query_encode;
 
 /// Provider-specific outcomes that callers handle; never leaves the `calendar-google` crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,14 +126,11 @@ pub(crate) struct GoogleApiClient {
 
 impl GoogleApiClient {
     pub(crate) const BASE: &'static str = "https://www.googleapis.com/calendar/v3";
-    const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 
     /// ASCII-only allow-list: Swift's `CharacterSet.alphanumerics` also admits non-ASCII letters, which are not valid in
     /// `URLComponents.percentEncodedPath` (setting one traps). Non-ASCII text is percent-encoded as UTF-8.
     pub(crate) fn percent_encode(text: &str) -> String {
-        percent_encode_with(text, |b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-        })
+        calendar_core::percent_encoding::encode_unreserved(text)
     }
 
     /// `tail` is appended as is; the calendar id is percent-encoded, e.g. `/calendars/me%40x.com/events`.
@@ -182,91 +184,21 @@ impl GoogleApiClient {
         extra_headers: &BTreeMap<String, String>,
         mode: GoogleRequestMode,
     ) -> ApiResult<Vec<u8>> {
-        let mut rate_limit_retries: u32 = 0;
-        let mut refreshed_after_401 = false;
-        loop {
-            let token = self.tokens.access_token().await?;
-            let mut headers = BTreeMap::from([
-                ("Authorization".to_string(), format!("Bearer {token}")),
-                ("Accept".to_string(), "application/json".to_string()),
-            ]);
-            if body.is_some() {
-                headers.insert("Content-Type".to_string(), "application/json".to_string());
-            }
-            for (name, value) in extra_headers {
-                headers.insert(name.clone(), value.clone());
-            }
-            let url = Self::url(path, query).ok_or_else(|| {
-                SourceError::InvalidResponse("google: the request address is not valid".to_string())
-            })?;
-            let response = self
-                .transport
-                .send(HttpRequest {
-                    url,
-                    method: method.to_string(),
-                    headers,
-                    body: body.clone(),
-                })
-                .await?;
-            match response.status {
-                200..=299 => return Ok(response.body),
-                401 => {
-                    if refreshed_after_401 {
-                        return Err(SourceError::AuthExpired.into());
-                    }
-                    refreshed_after_401 = true;
-                    self.tokens.invalidate();
-                }
-                400 if mode == GoogleRequestMode::Write => {
-                    return Err(GoogleApiError::BadRequest(Self::message(&response)).into());
-                }
-                410 => return Err(GoogleApiError::Gone.into()),
-                404 => return Err(GoogleApiError::NotFound.into()),
-                409 if mode == GoogleRequestMode::Write => {
-                    return Err(GoogleApiError::Conflict.into());
-                }
-                412 if mode == GoogleRequestMode::Write => {
-                    return Err(GoogleApiError::PreconditionFailed.into());
-                }
-                403 | 429 => {
-                    if !Self::is_rate_limit(&response) {
-                        if response.status == 403 {
-                            return Err(Self::classify_forbidden(&response, mode));
-                        }
-                        return Err(SourceError::InvalidResponse(format!(
-                            "HTTP {}",
-                            response.status
-                        ))
-                        .into());
-                    }
-                    let retry_after = Self::retry_after(&response);
-                    rate_limit_retries += 1;
-                    if rate_limit_retries > Self::MAX_RATE_LIMIT_RETRIES {
-                        return Err(SourceError::RateLimited { retry_after }.into());
-                    }
-                    // Honor Retry-After exactly; otherwise exponential backoff with jitter so several clients
-                    // de-synchronize.
-                    let fallback = f64::from(1u32 << (rate_limit_retries - 1)) * jitter();
-                    (self.sleep)(retry_after.unwrap_or(fallback)).await?;
-                }
-                status if status >= 500 => {
-                    return Err(SourceError::Server { status }.into());
-                }
-                status => {
-                    return Err(SourceError::InvalidResponse(format!("HTTP {status}")).into());
-                }
-            }
-        }
-    }
-
-    /// `response.header("retry-after").flatMap(TimeInterval.init)`: a number of seconds. (Swift's `Double(String)` also
-    /// reads hexadecimal floats; a Retry-After never uses them. A non-finite value is ignored here, where Swift would
-    /// trap when it tried to sleep for it.)
-    fn retry_after(response: &HttpResponse) -> Option<f64> {
-        response
-            .header("retry-after")
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|seconds| seconds.is_finite())
+        let policy = GooglePolicy {
+            method,
+            path,
+            query,
+            body,
+            extra_headers,
+            mode,
+        };
+        send_authorized(
+            self.transport.as_ref(),
+            self.tokens.as_ref(),
+            &self.sleep,
+            &policy,
+        )
+        .await
     }
 
     fn message(response: &HttpResponse) -> String {
@@ -303,7 +235,7 @@ impl GoogleApiClient {
             })
         {
             return SourceError::RateLimited {
-                retry_after: Self::retry_after(response),
+                retry_after: retry_after(response),
             }
             .into();
         }
@@ -385,6 +317,67 @@ impl GoogleApiClient {
     }
 }
 
+/// Google's side of the shared request loop: rate limits (403 or 429 with a rate-limit reason) are retried, and the
+/// write mode maps the statuses a write handles.
+struct GooglePolicy<'a> {
+    method: &'a str,
+    path: &'a str,
+    query: &'a [QueryItem],
+    body: Option<Vec<u8>>,
+    extra_headers: &'a BTreeMap<String, String>,
+    mode: GoogleRequestMode,
+}
+
+impl AuthorizedRequestPolicy for GooglePolicy<'_> {
+    type Error = GoogleError;
+
+    fn request(&self, access_token: &str) -> ApiResult<HttpRequest> {
+        let mut headers = BTreeMap::from([
+            (
+                "Authorization".to_string(),
+                format!("Bearer {access_token}"),
+            ),
+            ("Accept".to_string(), "application/json".to_string()),
+        ]);
+        if self.body.is_some() {
+            headers.insert("Content-Type".to_string(), "application/json".to_string());
+        }
+        for (name, value) in self.extra_headers {
+            headers.insert(name.clone(), value.clone());
+        }
+        let url = GoogleApiClient::url(self.path, self.query).ok_or_else(|| {
+            SourceError::InvalidResponse("google: the request address is not valid".to_string())
+        })?;
+        Ok(HttpRequest {
+            url,
+            method: self.method.to_string(),
+            headers,
+            body: self.body.clone(),
+        })
+    }
+
+    fn rejection(&self, response: &HttpResponse) -> Rejection<GoogleError> {
+        let write = self.mode == GoogleRequestMode::Write;
+        Rejection::Fail(match response.status {
+            400 if write => GoogleApiError::BadRequest(GoogleApiClient::message(response)).into(),
+            410 => GoogleApiError::Gone.into(),
+            404 => GoogleApiError::NotFound.into(),
+            409 if write => GoogleApiError::Conflict.into(),
+            412 if write => GoogleApiError::PreconditionFailed.into(),
+            403 | 429 if GoogleApiClient::is_rate_limit(response) => {
+                let retry_after = retry_after(response);
+                return Rejection::Retry {
+                    retry_after,
+                    exhausted: SourceError::RateLimited { retry_after }.into(),
+                };
+            }
+            403 => GoogleApiClient::classify_forbidden(response, self.mode),
+            status @ 500.. => SourceError::Server { status }.into(),
+            status => SourceError::InvalidResponse(format!("HTTP {status}")).into(),
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct ErrorBody {
     error: Option<ErrorInner>,
@@ -399,58 +392,4 @@ struct ErrorInner {
 #[derive(Deserialize)]
 struct ErrorDetail {
     reason: Option<String>,
-}
-
-/// `Double.random(in: 0.5...1.0)` for the backoff. The jitter only spreads clients out, so a failing random source
-/// falls back to the middle of the range instead of failing the request.
-fn jitter() -> f64 {
-    let mut bytes = [0u8; 8];
-    if getrandom::fill(&mut bytes).is_err() {
-        return 0.75;
-    }
-    let unit = (u64::from_le_bytes(bytes) >> 11) as f64 / (1u64 << 53) as f64;
-    0.5 + unit * 0.5
-}
-
-fn percent_encode_with(text: &str, allowed: impl Fn(u8) -> bool) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(text.len());
-    for &byte in text.as_bytes() {
-        if allowed(byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-        }
-    }
-    out
-}
-
-/// What `URLComponents` leaves unescaped in a query item's name or value (probed on macOS): letters, digits and
-/// `! $ ' ( ) * + , - . / : ; ? @ _ ~`. Everything else, including space, `& = # % < > " [ \ ] ^ \` { | }` and
-/// non-ASCII, is escaped.
-pub(crate) fn query_encode(text: &str) -> String {
-    percent_encode_with(text, |b| {
-        b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'!' | b'$'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'*'
-                    | b'+'
-                    | b','
-                    | b'-'
-                    | b'.'
-                    | b'/'
-                    | b':'
-                    | b';'
-                    | b'?'
-                    | b'@'
-                    | b'_'
-                    | b'~'
-            )
-    })
 }

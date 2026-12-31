@@ -18,7 +18,8 @@ use calendar_ical::{
 };
 
 use crate::source::CalDavCalendarSource;
-use crate::source_write::{FetchedResource, PutOutcome, invalid};
+use crate::source_resource::{FetchedResource, PutOutcome};
+use crate::source_write::invalid;
 
 /// What became of the write that cuts the original series short.
 enum HeadOutcome {

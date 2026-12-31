@@ -262,6 +262,25 @@ pub trait CredentialStore: Send + Sync {
     ) -> Outcome<bool>;
 }
 
+/// One change to a [`SyncStateStore`], applied in order by [`SyncStateStore::apply_updates`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncStateUpdate {
+    /// Stores `token` for `connection_id` and `scope`; `None` removes that scope's token.
+    SetToken {
+        /// Connection whose state changes.
+        connection_id: ConnectionId,
+        /// Scope within the connection, such as a calendar id.
+        scope: String,
+        /// New token, or `None` to remove the scope.
+        token: Option<String>,
+    },
+    /// Removes every token of `connection_id`.
+    RemoveAll {
+        /// Connection whose state is removed.
+        connection_id: ConnectionId,
+    },
+}
+
 /// Stores each connection's opaque sync tokens (such as a change cursor), keyed by connection and scope. Losing them
 /// only costs a full re-sync.
 #[async_trait]
@@ -272,6 +291,31 @@ pub trait SyncStateStore: Send + Sync {
     async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str);
     /// Removes every token of `connection_id`.
     async fn remove_all(&self, connection_id: &str);
+    /// Applies `updates` in order and reports a store write failure as `Failure::Host`.
+    ///
+    /// A store that overrides this method must commit the whole batch or none of it: on failure neither the stored
+    /// state nor later reads can include an earlier update from the batch. An empty batch succeeds without writing.
+    ///
+    /// The default implementation exists for stores written against the single-operation methods: it calls
+    /// `set_token` and `remove_all` in order and always returns `Ok(())`. It is neither all-or-nothing nor able to
+    /// report their write failures. Override this method to get those guarantees.
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        for update in updates {
+            match update {
+                SyncStateUpdate::SetToken {
+                    connection_id,
+                    scope,
+                    token,
+                } => {
+                    self.set_token(token.as_deref(), connection_id, scope).await;
+                }
+                SyncStateUpdate::RemoveAll { connection_id } => {
+                    self.remove_all(connection_id).await;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Swift's `actor InMemoryCredentialStore`: a `std` mutex guards the map, and no method holds it across an `.await`.
@@ -371,20 +415,59 @@ impl SyncStateStore for InMemorySyncStateStore {
     }
 
     async fn set_token(&self, token: Option<&str>, connection_id: &str, scope: &str) {
-        let mut storage = lock(&self.storage);
-        let scopes = storage.entry(connection_id.to_string()).or_default();
-        match token {
-            Some(token) => {
-                scopes.insert(scope.to_string(), token.to_string());
-            }
-            None => {
-                scopes.remove(scope);
-            }
-        }
+        set_sync_state_token(&mut lock(&self.storage), token, connection_id, scope);
     }
 
     async fn remove_all(&self, connection_id: &str) {
         lock(&self.storage).remove(connection_id);
+    }
+
+    async fn apply_updates(&self, updates: &[SyncStateUpdate]) -> Outcome<()> {
+        let mut storage = lock(&self.storage);
+        apply_sync_state_updates(&mut storage, updates);
+        Ok(())
+    }
+}
+
+/// Applies one token change to a state map, removing a connection whose last scope disappears.
+pub(crate) fn set_sync_state_token(
+    state: &mut BTreeMap<ConnectionId, BTreeMap<String, String>>,
+    token: Option<&str>,
+    connection_id: &str,
+    scope: &str,
+) {
+    let scopes = state.entry(connection_id.to_string()).or_default();
+    match token {
+        Some(token) => {
+            scopes.insert(scope.to_string(), token.to_string());
+        }
+        None => {
+            scopes.remove(scope);
+        }
+    }
+    if scopes.is_empty() {
+        state.remove(connection_id);
+    }
+}
+
+/// Applies a batch of updates in order. Kept in one place so batch and single-operation writes cannot drift.
+pub(crate) fn apply_sync_state_updates(
+    state: &mut BTreeMap<ConnectionId, BTreeMap<String, String>>,
+    updates: &[SyncStateUpdate],
+) {
+    for update in updates {
+        match update {
+            SyncStateUpdate::SetToken {
+                connection_id,
+                scope,
+                token,
+            } => {
+                set_sync_state_token(state, token.as_deref(), connection_id, scope);
+            }
+            SyncStateUpdate::RemoveAll { connection_id } => {
+                state.remove(connection_id);
+            }
+        }
     }
 }
 

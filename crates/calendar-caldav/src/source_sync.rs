@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
+use calendar_core::connection::SyncStateStore;
 use calendar_core::failure::{Failure, Outcome};
+use calendar_core::shared_connector_helpers::PendingSyncState;
 use calendar_core::source_types::{CalendarChange, PollingCalendarSource, SourceError};
 
 use crate::dav_xml::DavXml;
@@ -98,6 +100,50 @@ impl CalDavCalendarSource {
             .unwrap_or(current);
         Ok((!status.responses.is_empty(), Some(marker)))
     }
+
+    /// What changed since the stored positions, recording the new positions in `pending` for the caller to save.
+    async fn detect_changes(
+        &self,
+        calendars: &[CalDavCalendarInfo],
+        pending: &PendingSyncState<'_>,
+    ) -> Outcome<Option<CalendarChange>> {
+        let owner = &self.connection.connection_id;
+        let signature = Self::signature(calendars);
+        let stored = self.sync_state.token(owner, Self::CALENDARS_SCOPE).await;
+        if stored.as_deref() != Some(signature.as_str()) {
+            pending
+                .set_token(Some(&signature), owner, Self::CALENDARS_SCOPE)
+                .await;
+            for calendar in calendars {
+                pending
+                    .set_token(
+                        Some(&Self::marker(calendar)),
+                        owner,
+                        &Self::calendar_scope(&calendar.descriptor.id),
+                    )
+                    .await;
+            }
+            return Ok(stored.map(|_| CalendarChange::CalendarsChanged));
+        }
+        // An error on one calendar drops every recorded marker, so it cannot swallow the change already found on
+        // another: the retry finds both.
+        let mut changed: BTreeSet<String> = BTreeSet::new();
+        for calendar in calendars {
+            let (did_change, marker) = self.check(calendar).await?;
+            if did_change {
+                changed.insert(calendar.descriptor.id.clone());
+            }
+            if let Some(marker) = marker {
+                let scope = Self::calendar_scope(&calendar.descriptor.id);
+                pending.set_token(Some(&marker), owner, &scope).await;
+            }
+        }
+        Ok(
+            (!changed.is_empty()).then_some(CalendarChange::EventsChanged {
+                calendar_ids: Some(changed),
+            }),
+        )
+    }
 }
 
 #[async_trait]
@@ -105,51 +151,15 @@ impl PollingCalendarSource for CalDavCalendarSource {
     /// One `PROPFIND` on the home; a `sync-collection` only for calendars whose token moved, so a token bump without a
     /// change is not reported. The first call stores the baseline and returns `None`.
     async fn check_for_changes(&self) -> Outcome<Option<CalendarChange>> {
+        let _polling = self.polling.lock().await;
         let calendars = self.load_calendars().await?;
-        let owner = self.connection.connection_id.clone();
-        let signature = Self::signature(&calendars);
-        let stored = self.sync_state.token(&owner, Self::CALENDARS_SCOPE).await;
-        if stored.as_deref() != Some(signature.as_str()) {
-            self.sync_state
-                .set_token(Some(&signature), &owner, Self::CALENDARS_SCOPE)
-                .await;
-            for calendar in &calendars {
-                self.sync_state
-                    .set_token(
-                        Some(&Self::marker(calendar)),
-                        &owner,
-                        &Self::calendar_scope(&calendar.descriptor.id),
-                    )
-                    .await;
-            }
-            return Ok(if stored.is_none() {
-                None
-            } else {
-                Some(CalendarChange::CalendarsChanged)
-            });
+        let pending = PendingSyncState::new(self.sync_state.as_ref());
+        let change = self.detect_changes(&calendars, &pending).await?;
+        // A change is delivered even when its position could not be stored: the next poll repeats it. Withholding it
+        // would hide it for as long as the store cannot be written.
+        match (change, pending.flush().await) {
+            (None, Err(failure)) => Err(failure),
+            (change, _) => Ok(change),
         }
-        // New markers are written only after every calendar was checked, so an error on one calendar cannot swallow the
-        // change already found on another: the retry finds both.
-        let mut changed: BTreeSet<String> = BTreeSet::new();
-        let mut pending: Vec<(String, String)> = Vec::new();
-        for calendar in &calendars {
-            let (did_change, marker) = self.check(calendar).await?;
-            if did_change {
-                changed.insert(calendar.descriptor.id.clone());
-            }
-            if let Some(marker) = marker {
-                pending.push((Self::calendar_scope(&calendar.descriptor.id), marker));
-            }
-        }
-        for (scope, marker) in pending {
-            self.sync_state
-                .set_token(Some(&marker), &owner, &scope)
-                .await;
-        }
-        Ok(
-            (!changed.is_empty()).then_some(CalendarChange::EventsChanged {
-                calendar_ids: Some(changed),
-            }),
-        )
     }
 }

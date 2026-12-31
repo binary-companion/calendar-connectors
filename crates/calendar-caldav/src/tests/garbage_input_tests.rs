@@ -2,26 +2,11 @@
 //! byte strings and 200 truncations of a real sample go through `XmlTree::parse` and `DavXml::multistatus`; damaged
 //! copies of the sample go through them too. (Not a port: Swift has no such test.)
 
+use calendar_test_support::lcg::Lcg;
+
 use crate::dav_xml::DavXml;
 use crate::tests::dav_xml_tests::HOME_MULTISTATUS;
 use crate::xml_tree::XmlTree;
-
-/// The generator the vector exporter uses (conventions section 9), so the cases are the same on every machine.
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
-    }
-}
 
 const PIECES: &[&str] = &[
     "<",
@@ -73,17 +58,17 @@ fn exercise(bytes: &[u8]) {
 
 #[test]
 fn random_bytes_never_panic() {
-    let mut rng = Lcg(0x1234_5678);
+    let mut rng = Lcg::new(0x1234_5678);
     for _ in 0..2000 {
         let length = rng.below(300);
-        let bytes: Vec<u8> = (0..length).map(|_| rng.next() as u8).collect();
+        let bytes: Vec<u8> = (0..length).map(|_| rng.next_value() as u8).collect();
         exercise(&bytes);
     }
 }
 
 #[test]
 fn random_markup_never_panics() {
-    let mut rng = Lcg(0x9abc_def0);
+    let mut rng = Lcg::new(0x9abc_def0);
     for _ in 0..2000 {
         let count = rng.below(40);
         let text: String = (0..count)
@@ -108,17 +93,17 @@ fn truncated_samples_never_panic_and_are_errors_when_cut_short() {
 
 #[test]
 fn damaged_samples_never_panic() {
-    let mut rng = Lcg(42);
+    let mut rng = Lcg::new(42);
     for _ in 0..2000 {
         let mut bytes = HOME_MULTISTATUS.as_bytes().to_vec();
         for _ in 0..1 + rng.below(4) {
             let at = rng.below(bytes.len());
             match rng.below(3) {
-                0 => bytes[at] = rng.next() as u8,
+                0 => bytes[at] = rng.next_value() as u8,
                 1 => {
                     bytes.remove(at);
                 }
-                _ => bytes.insert(at, rng.next() as u8),
+                _ => bytes.insert(at, rng.next_value() as u8),
             }
         }
         exercise(&bytes);
