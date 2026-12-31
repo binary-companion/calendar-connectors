@@ -12,6 +12,9 @@ for downloadable source and verification files.
 - Add OSPS Baseline documentation, DCO enforcement, dependency and static
   analysis checks, and signed source release manifests. No runtime behaviour
   change.
+- The DCO check accepts Dependabot's fixed sign-off when GitHub verifies the
+  commit as GitHub-signed and attributed to the Dependabot account. Other
+  commits still need an author-matching sign-off. No runtime change.
 - Google change polling no longer reports a change on every poll for a
   calendar that rejects the sync token Google has just issued (seen with public
   holiday calendars). After a 410, a change is reported only when the new
