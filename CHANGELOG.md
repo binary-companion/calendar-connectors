@@ -9,6 +9,10 @@ for downloadable source and verification files.
 
 ### Unreleased
 
+- A failed CI or Release run is now rerun up to three times, 10 minutes
+  apart, when every failed or cancelled job never got a runner. The release
+  wait step waits for those retries instead of failing at once. No runtime
+  change.
 - The release notification to `timetug-shared` now runs after a manual
   recovery release. The notify job's condition overrides the default
   `success()`, which skipped it when the push-only preflight job was skipped.

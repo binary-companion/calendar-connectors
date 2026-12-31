@@ -1,0 +1,65 @@
+# Reruns a run whose macOS jobs never got a runner ("The job was not acquired by Runner of type hosted").
+# A run with any other failure is left alone. At most 3 retries, 10 minutes apart. workflow_run always uses the
+# copy of this file on the default branch; it checks out nothing.
+name: Retry unassigned runners
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+    steps:
+      - name: Check that every failure is a missing runner
+        id: check
+        run: |
+          set -euo pipefail
+          jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | [.id, .runner_id // 0, .name] | @tsv')"
+          lost=0
+          while IFS=$'\t' read -r id runner name; do
+            [ -n "$id" ] || continue
+            messages="$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')"
+            if [ "$runner" = 0 ] && grep -q "not acquired by Runner" <<<"$messages"; then
+              lost=$((lost + 1))
+            else
+              echo "::notice::$name failed for another reason; not retrying."
+              exit 0
+            fi
+          done <<<"$jobs"
+          [ "$lost" -gt 0 ] && echo "retry=true" >> "$GITHUB_OUTPUT" || echo "Nothing to retry."
+      - name: Wait, then rerun the failed jobs
+        if: steps.check.outputs.retry == 'true'
+        run: |
+          set -euo pipefail
+          sleep 600
+          # Rerunning an old run could cancel a newer one in the same concurrency group: a run of a later commit, or
+          # one still going for this commit. A finished duplicate of this commit is neither (two events at once, such as
+          # a pull request opened with a label, start two runs). The API's order is not relied on.
+          newer="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f branch="$BRANCH" -f per_page=30 \
+            --jq '[.workflow_runs[] | select(.conclusion != "skipped") | select((.id | tostring) != env.RUN_ID) | select(if .head_sha == env.HEAD_SHA then .status != "completed" else .run_number > (env.RUN_NUMBER | tonumber) end)] | length')"
+          if [ "$newer" != 0 ]; then
+            echo "::notice::A newer run exists; not retrying."
+            exit 0
+          fi
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"
