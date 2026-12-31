@@ -16,6 +16,9 @@ for downloadable source and verification files.
   calendar that rejects the sync token Google has just issued (seen with public
   holiday calendars). After a 410, a change is reported only when the new
   listing yields a different token or changed items were already seen.
+- CalDAV polling saves its sync state in one all-or-nothing batch. A failed
+  save returns `Failure::Host` when the poll found no change; a change it found
+  is still returned and is repeated by the next poll.
 
 ### 3.0.5 - 2026-12-29
 
