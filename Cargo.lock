@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-caldav"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "base64",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-core"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "getrandom",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-google"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "calendar-core",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-ical"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "calendar-core",
  "calendar-test-support",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-ical-subscription"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "calendar-core",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-microsoft"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "calendar-core",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-oauth"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "base64",
@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-test-support"
-version = "0.0.0"
+version = "3.2.10"
 dependencies = [
  "async-trait",
  "calendar-core",
