@@ -216,6 +216,64 @@ async fn expired_token_rebootstraps_and_reports_changed() {
     assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m-new"));
 }
 
+/// Google's public holiday calendars answer 410 to the token they have just issued, on every poll. The token they
+/// issue again stands for the same data, so there is nothing to report.
+#[tokio::test]
+async fn an_expired_token_reissued_unchanged_reports_nothing() {
+    let h = Harness::with_list(list_json(&["me@x.com"])).await;
+    h.transport
+        .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    h.transport.route(
+        "syncToken=m1",
+        vec![status(json!({"error": {"code": 410}}), 410)],
+    );
+    assert_eq!(check(&h).await.unwrap(), None);
+    assert_eq!(check(&h).await.unwrap(), None);
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m1"));
+}
+
+#[tokio::test]
+async fn a_calendar_that_rejects_its_tokens_still_reports_a_later_change() {
+    let h = Harness::with_list(list_json(&["me@x.com"])).await;
+    h.transport
+        .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    // The calendar's data changes, so the full listing now yields another token.
+    h.transport
+        .route(ME, vec![ok(json!({"nextSyncToken": "m2"}))]);
+    h.transport.route(
+        "syncToken=m1",
+        vec![status(json!({"error": {"code": 410}}), 410)],
+    );
+    h.transport.route(
+        "syncToken=m2",
+        vec![status(json!({"error": {"code": 410}}), 410)],
+    );
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+    assert_eq!(token(&h.sync, "me@x.com").await.as_deref(), Some("m2"));
+    assert_eq!(check(&h).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn changes_seen_before_a_410_are_reported_even_when_the_token_is_reissued_unchanged() {
+    let h = Harness::with_list(list_json(&["me@x.com"])).await;
+    h.transport
+        .route(ME, vec![ok(json!({"nextSyncToken": "m1"}))]);
+    assert_eq!(check(&h).await.unwrap(), None);
+
+    h.transport.route(
+        "syncToken=m1",
+        vec![
+            ok(json!({"items": [{"id": "e1"}], "nextPageToken": "p2"})),
+            status(json!({"error": {"code": 410}}), 410),
+        ],
+    );
+    assert_eq!(check(&h).await.unwrap(), events_changed(&["me@x.com"]));
+}
+
 #[tokio::test]
 async fn an_added_calendar_reports_calendars_changed_and_is_baselined() {
     let sync = Arc::new(InMemorySyncStateStore::new());

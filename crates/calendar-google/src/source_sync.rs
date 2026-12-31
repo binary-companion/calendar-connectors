@@ -37,8 +37,12 @@ impl GoogleCalendarSource {
     }
 
     /// Lists the whole calendar (no time window; Google forbids combining a sync token with one) only to obtain a
-    /// token.
-    async fn bootstrap(&self, calendar_id: &str, sync_state: &dyn SyncStateStore) -> ApiResult<()> {
+    /// token, which it stores and returns.
+    async fn bootstrap(
+        &self,
+        calendar_id: &str,
+        sync_state: &dyn SyncStateStore,
+    ) -> ApiResult<String> {
         let mut token: Option<String> = None;
         self.api
             .pages::<SyncPageDTO, _, _>(
@@ -63,7 +67,7 @@ impl GoogleCalendarSource {
         sync_state
             .set_token(Some(&token), &self.connection.connection_id, calendar_id)
             .await;
-        Ok(())
+        Ok(token)
     }
 
     /// True when anything changed since `token`. Always walks to the final page, because only it carries the new token.
@@ -102,8 +106,11 @@ impl GoogleCalendarSource {
             Err(GoogleError::Api(GoogleApiError::Gone)) => {
                 // The expired token stays until a new one replaces it: a bootstrap that is refused (and skipped) must
                 // find it again next time, or the missed changes would never be reported.
-                self.bootstrap(calendar_id, sync_state).await?;
-                return Ok(true);
+                let reissued = self.bootstrap(calendar_id, sync_state).await?;
+                // Some calendars (public holiday calendars) reject the token Google has just issued, so this happens
+                // on every poll. The same token again stands for the same data, so only a different one (or a change
+                // seen on an earlier page) is worth reporting.
+                return Ok(any_items || reissued != token);
             }
             Err(error) => return Err(error),
         }

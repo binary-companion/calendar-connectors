@@ -12,6 +12,10 @@ for downloadable source and verification files.
 - Add OSPS Baseline documentation, DCO enforcement, dependency and static
   analysis checks, and signed source release manifests. No runtime behaviour
   change.
+- Google change polling no longer reports a change on every poll for a
+  calendar that rejects the sync token Google has just issued (seen with public
+  holiday calendars). After a 410, a change is reported only when the new
+  listing yields a different token or changed items were already seen.
 
 ### 3.0.5 - 2026-12-29
 
