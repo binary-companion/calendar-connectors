@@ -545,9 +545,63 @@ assert names.index('Wait for the platform CI jobs') < tag_i and release_i == tag
 tag, release = steps[tag_i], steps[release_i]
 assert tag['if'] == release['if'] == "steps.version.outputs.version != ''", 'both steps run only when there is a version'
 assert tag['run'] == 'scripts/release/tag-release-commit.sh "$VERSION" "$SHA" Cargo.toml Cargo.lock', tag['run']
-assert release['run'] == 'gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes', release['run']
+assert 'gh release view "$VERSION"' in release['run'], release['run']
+assert 'gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes' in release['run'], release['run']
+assert release['run'].index('gh release view "$VERSION"') < release['run'].index('gh release create "$VERSION"'), \
+    f'Create the release must keep an existing release for recovery: {release["run"]}'
 archive = next(s for s in steps if s.get('name') == 'Build the source archive and checksum manifest')
 assert 'git archive' in archive['run'] and '"refs/tags/$VERSION"' in archive['run'], archive['run']
 PY
+
+# Regression: tag-release-commit.sh makes the tag on GitHub after checkout, so the new tag exists only on
+# origin. The archive step must fetch that tag before git archive, or a real release fails before signing.
+"$PYTHON" - "$WORKFLOW" "$T/archive-step.sh" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))['jobs']['publish']['steps']
+archive = next(s for s in steps if s.get('name') == 'Build the source archive and checksum manifest')
+open(sys.argv[2], 'w').write(archive['run'])
+PY
+A="$T/archive-regression"
+mkdir -p "$A"
+git init -q --bare "$A/origin.git"
+git init -q -b main "$A/checkout"
+for repo in "$A/checkout"; do
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config commit.gpgsign false
+  git -C "$repo" config tag.gpgsign false
+done
+git -C "$A/checkout" remote add origin "$A/origin.git"
+printf 'version = "0.0.0"\n' > "$A/checkout/Cargo.toml"
+printf '[[package]]\nname = "solo"\nversion = "0.0.0"\n' > "$A/checkout/Cargo.lock"
+git -C "$A/checkout" add -A
+git -C "$A/checkout" commit -q -m base
+git -C "$A/checkout" push -q origin main
+# Another clone writes the stamped release commit and pushes its tag after the checkout already exists.
+git clone -q --branch main "$A/origin.git" "$A/maker"
+git -C "$A/maker" config user.name test
+git -C "$A/maker" config user.email test@example.com
+git -C "$A/maker" config commit.gpgsign false
+git -C "$A/maker" config tag.gpgsign false
+printf 'version = "1.2.3"\n' > "$A/maker/Cargo.toml"
+printf '[[package]]\nname = "solo"\nversion = "1.2.3"\n' > "$A/maker/Cargo.lock"
+git -C "$A/maker" add -A
+git -C "$A/maker" commit -q -m 'Release 1.2.3'
+git -C "$A/maker" tag 1.2.3
+git -C "$A/maker" push -q origin refs/tags/1.2.3
+! git -C "$A/checkout" rev-parse -q --verify refs/tags/1.2.3 >/dev/null ||
+  fail "archive regression: the checkout must start without the new tag"
+ARCHIVE_STATUS=0
+(cd "$A/checkout" && VERSION=1.2.3 "$STEP_SHELL" -e "$T/archive-step.sh") >"$A/stdout" 2>"$A/stderr" || ARCHIVE_STATUS=$?
+[ "$ARCHIVE_STATUS" = 0 ] || { cat "$A/stderr" "$A/stdout" >&2; fail "archive step failed for a tag created on GitHub after checkout"; }
+[ "$(git -C "$A/checkout" rev-parse refs/tags/1.2.3)" = "$(git -C "$A/maker" rev-parse refs/tags/1.2.3)" ] ||
+  fail "archive step did not fetch the new release tag"
+archive="$A/checkout/dist/calendar-connectors-1.2.3.tar.gz"
+[ -f "$archive" ] || fail "archive step did not create the expected archive"
+[ "$(tar -xOzf "$archive" calendar-connectors-1.2.3/Cargo.toml)" = 'version = "1.2.3"' ] ||
+  fail "archive is not cut from the stamped release tag"
+expected="$(sha256sum "$archive" | awk '{print $1}')"
+grep -qx "$expected  calendar-connectors-1.2.3.tar.gz" "$A/checkout/dist/SHA256SUMS" ||
+  fail "checksum manifest does not match the archive"
 
 echo PASS

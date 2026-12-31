@@ -168,13 +168,20 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           SHA: ${{ github.sha }}
         run: scripts/release/tag-release-commit.sh "$VERSION" "$SHA" Cargo.toml Cargo.lock
-      # A re-run of the push run skips a tagged commit: if only this step failed, dispatch Release with the version.
+      # A re-run of the push run skips a tagged commit: if a later step failed, dispatch Release with the version.
+      # A recovery dispatch may find the release already exists with missing assets; keep it and add the assets.
       - name: Create the release
         if: steps.version.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::notice::Release $VERSION already exists; adding its assets."
+          else
+            gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes
+          fi
       - name: Build the source archive and checksum manifest
         if: steps.version.outputs.version != ''
         env:
@@ -183,6 +190,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           archive="calendar-connectors-${VERSION}.tar.gz"
+          # The tag is created on GitHub after checkout, so it is not in this local clone yet.
+          git fetch --force --no-tags origin "refs/tags/${VERSION}:refs/tags/${VERSION}"
           # The archive comes from the tag (the stamped release commit), not the untagged pushed commit.
           git archive --format=tar.gz --prefix="calendar-connectors-${VERSION}/" -o "dist/${archive}" "refs/tags/$VERSION"
           (cd dist && sha256sum "${archive}" > SHA256SUMS)
